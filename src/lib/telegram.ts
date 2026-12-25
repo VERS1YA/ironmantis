@@ -1,5 +1,6 @@
 import { auth } from './firebase';
 import type {
+  DraftPreset,
   LobbyRole,
   LobbyRsvpResponse,
   MatchLobby,
@@ -26,6 +27,8 @@ export interface TelegramNotifyResult {
   configured?: boolean;
   messageId?: number;
   message?: string;
+  status?: number;
+  code?: string;
 }
 
 export async function fetchTelegramStatus(): Promise<TelegramStatusResult> {
@@ -186,6 +189,35 @@ export async function pollTelegramLoginSession(
   }
 }
 
+export interface VerifyTelegramSessionResult {
+  state: 'valid' | 'invalid' | 'unknown';
+  profile?: TelegramPlayerLink;
+}
+
+export async function verifyTelegramSession(
+  sessionToken: string
+): Promise<VerifyTelegramSessionResult> {
+  try {
+    const resp = await fetch('/api/telegram/me', {
+      headers: { 'X-Telegram-Session': sessionToken },
+      cache: 'no-store',
+    });
+    if (!resp.ok) return { state: 'unknown' };
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      valid?: boolean;
+      profile?: TelegramPlayerLink;
+    };
+    if (!data.ok) return { state: 'unknown' };
+    if (data.valid && data.profile) {
+      return { state: 'valid', profile: data.profile };
+    }
+    return { state: 'invalid' };
+  } catch {
+    return { state: 'unknown' };
+  }
+}
+
 export async function revokeTelegramSession(sessionToken: string): Promise<void> {
   try {
     await fetch('/api/telegram/logout', {
@@ -217,6 +249,96 @@ export async function fetchServerPlayerTiers(): Promise<Record<string, ServerPla
   }
 }
 
+export async function fetchTeamDrafts(
+  tgSessionToken?: string | null
+): Promise<DraftPreset[] | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (tgSessionToken) {
+      headers['X-Telegram-Session'] = tgSessionToken;
+    }
+    const user = auth.currentUser;
+    if (user) {
+      try {
+        headers.Authorization = `Bearer ${await user.getIdToken()}`;
+      } catch {
+        // fallback to Telegram session token
+      }
+    }
+    if (!headers['X-Telegram-Session'] && !headers.Authorization) return null;
+    const resp = await fetch('/api/team/drafts', { headers, cache: 'no-store' });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { ok?: boolean; drafts?: DraftPreset[] };
+    if (!data.ok || !Array.isArray(data.drafts)) return null;
+    return data.drafts;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveTeamDraft(
+  draft: DraftPreset,
+  tgSessionToken?: string | null
+): Promise<{ ok: boolean; draft?: DraftPreset; status?: number; message?: string }> {
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (tgSessionToken) {
+      headers['X-Telegram-Session'] = tgSessionToken;
+    }
+    const user = auth.currentUser;
+    if (user) {
+      try {
+        headers.Authorization = `Bearer ${await user.getIdToken()}`;
+      } catch {
+        // fallback to Telegram session token
+      }
+    }
+    const resp = await fetch('/api/team/drafts', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ draft }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      draft?: DraftPreset;
+      message?: string;
+    };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, status: resp.status, message: data.message || 'Не удалось сохранить драфт' };
+    }
+    return { ok: true, draft: data.draft, status: resp.status };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function deleteTeamDraft(
+  id: string,
+  tgSessionToken?: string | null
+): Promise<boolean> {
+  try {
+    const headers: Record<string, string> = {};
+    if (tgSessionToken) {
+      headers['X-Telegram-Session'] = tgSessionToken;
+    }
+    const user = auth.currentUser;
+    if (user) {
+      try {
+        headers.Authorization = `Bearer ${await user.getIdToken()}`;
+      } catch {
+        // fallback to Telegram session token
+      }
+    }
+    const resp = await fetch(`/api/team/drafts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers,
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function saveServerPlayerTiers(
   playerId: string,
   tiers: { S: string[]; A: string[]; B: string[]; C: string[]; D: string[] },
@@ -240,14 +362,16 @@ export async function saveServerPlayerTiers(
       headers,
       body: JSON.stringify({ tiers }),
     });
-    const data = (await resp.json()) as TelegramNotifyResult;
+    const data = (await resp.json().catch(() => ({}))) as TelegramNotifyResult;
     if (!resp.ok || !data.ok) {
       return {
         ok: false,
+        status: resp.status,
+        code: data.code,
         message: data.message || 'Не удалось сохранить тирлист',
       };
     }
-    return { ok: true };
+    return { ok: true, status: resp.status };
   } catch {
     return { ok: false, message: 'Сервер недоступен' };
   }

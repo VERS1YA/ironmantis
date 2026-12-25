@@ -19,7 +19,7 @@ import { RosterView } from './components/RosterView';
 import { LobbyView } from './components/LobbyView';
 import { DraftView, type ActiveDraftState } from './components/DraftView';
 import { SandboxView } from './components/SandboxView';
-import { DEFAULT_DRAFTS, DEFAULT_LINEUP_IDS } from './data/defaults';
+import { DEFAULT_LINEUP_IDS } from './data/defaults';
 import {
   auth,
   isAdminUser,
@@ -44,13 +44,17 @@ import {
   saveTacticToCloud,
 } from './lib/storage';
 import {
+  deleteTeamDraft,
   fetchServerPlayerTiers,
+  fetchTeamDrafts,
   fetchTelegramReactions,
   fetchTelegramStatus,
   linkTelegramUserToPlayer,
   revokeTelegramSession,
   saveServerPlayerTiers,
+  saveTeamDraft,
   sendTelegramNotification,
+  verifyTelegramSession,
   type ServerPlayerTiers,
   type TelegramNotifyResult,
 } from './lib/telegram';
@@ -75,21 +79,7 @@ const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
   { id: 'sandbox', label: 'Карта', Icon: Map },
 ];
 
-function createInitialActiveDraft(drafts: DraftPreset[]): ActiveDraftState {
-  const first = drafts[0] || DEFAULT_DRAFTS[0];
-  if (first) {
-    return {
-      id: first.id,
-      name: first.name,
-      note: first.note,
-      ourSide: first.ourSide,
-      blueBans: [...first.blueBans],
-      redBans: [...first.redBans],
-      bluePicks: [...first.bluePicks],
-      redPicks: [...first.redPicks],
-      ourLineup: [...first.ourLineup],
-    };
-  }
+function createEmptyActiveDraft(): ActiveDraftState {
   return {
     name: '',
     note: '',
@@ -110,7 +100,7 @@ function AppShell() {
   const [event, setEvent] = useState<EventInfo>(() => localStore.getEvent());
   const [players, setPlayers] = useState<PlayerProfile[]>(() => localStore.getPlayers());
   const [lobbies, setLobbies] = useState<MatchLobby[]>(() => localStore.getLobbies());
-  const [drafts, setDrafts] = useState<DraftPreset[]>(() => localStore.getDrafts());
+  const [drafts, setDrafts] = useState<DraftPreset[]>([]);
   const [tactics, setTactics] = useState<TacticSetup[]>(() => localStore.getTactics());
   const [tgConfigured, setTgConfigured] = useState(false);
   const [tgBotUsername, setTgBotUsername] = useState<string | undefined>(undefined);
@@ -135,11 +125,16 @@ function AppShell() {
       return null;
     }
   });
+  const [tgSessionValid, setTgSessionValid] = useState<boolean>(() => {
+    try {
+      return Boolean(window.localStorage.getItem('iron_mantis_tg_token'));
+    } catch {
+      return false;
+    }
+  });
   const [rosterSaveError, setRosterSaveError] = useState<string | null>(null);
 
-  const [activeDraft, setActiveDraft] = useState<ActiveDraftState>(() =>
-    createInitialActiveDraft(localStore.getDrafts())
-  );
+  const [activeDraft, setActiveDraft] = useState<ActiveDraftState>(() => createEmptyActiveDraft());
   const [sandboxDraftToLoad, setSandboxDraftToLoad] = useState<ActiveDraftState | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
@@ -162,6 +157,13 @@ function AppShell() {
   }, [tgPlayerLinks, user, tgSessionProfile]);
 
   const editablePlayerId = myTelegramLink?.playerId || null;
+  const hasGoogleOwnAuth = Boolean(
+    user && myTelegramLink?.siteUid && myTelegramLink.siteUid === user.uid
+  );
+  const hasValidOwnAuth =
+    isAdmin || hasGoogleOwnAuth || Boolean(tgSessionToken && tgSessionValid);
+  const canAccessTeamData = hasValidOwnAuth;
+  const needsTierReauth = Boolean(!isAdmin && myTelegramLink && !hasValidOwnAuth);
   const isTeamMember = isAdmin || Boolean(myTelegramLink);
   const visibleNavItems = useMemo(
     () => (isTeamMember ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id !== 'lobbies')),
@@ -219,6 +221,7 @@ function AppShell() {
       }
       if (sessionToken) {
         setTgSessionToken(sessionToken);
+        setTgSessionValid(true);
       }
       setTgPlayerLinks((prev) => ({ ...prev, [profile.tgUserKey]: profile }));
     },
@@ -231,6 +234,7 @@ function AppShell() {
     }
     setTgSessionProfile(null);
     setTgSessionToken(null);
+    setTgSessionValid(false);
     try {
       window.localStorage.removeItem('iron_mantis_tg_profile');
       window.localStorage.removeItem('iron_mantis_tg_token');
@@ -238,6 +242,32 @@ function AppShell() {
       // storage unavailable
     }
   }, [tgSessionToken]);
+
+  const checkStoredTelegramSession = useCallback(async (token: string | null) => {
+    if (!token) {
+      setTgSessionValid(false);
+      return;
+    }
+    const res = await verifyTelegramSession(token);
+    if (res.state === 'valid' && res.profile) {
+      setTgSessionValid(true);
+      setTgSessionProfile(res.profile);
+      try {
+        window.localStorage.setItem('iron_mantis_tg_profile', JSON.stringify(res.profile));
+      } catch {
+        // storage unavailable
+      }
+      setTgPlayerLinks((prev) => ({ ...prev, [res.profile!.tgUserKey]: res.profile! }));
+    } else if (res.state === 'invalid') {
+      setTgSessionValid(false);
+      setTgSessionToken(null);
+      try {
+        window.localStorage.removeItem('iron_mantis_tg_token');
+      } catch {
+        // storage unavailable
+      }
+    }
+  }, []);
 
   const refreshTelegramReactions = useCallback(async () => {
     const [data, tiers] = await Promise.all([
@@ -291,7 +321,15 @@ function AppShell() {
         localStore.setEvent(sharedEvent);
       }
     });
-  }, []);
+    try {
+      const savedToken = window.localStorage.getItem('iron_mantis_tg_token');
+      if (savedToken) {
+        void checkStoredTelegramSession(savedToken);
+      }
+    } catch {
+      // storage unavailable
+    }
+  }, [checkStoredTelegramSession]);
 
   // Load team games only for authenticated team members (admin or Telegram-linked player)
   useEffect(() => {
@@ -304,13 +342,35 @@ function AppShell() {
     });
   }, [isTeamMember]);
 
+  // Load team-only saved drafts strictly for verified team members (clear when unauthenticated)
+  useEffect(() => {
+    if (!canAccessTeamData) {
+      setDrafts([]);
+      setActiveDraft((prev) => (prev.id ? createEmptyActiveDraft() : prev));
+      return;
+    }
+    let cancelled = false;
+    void fetchTeamDrafts(tgSessionToken).then((serverDrafts) => {
+      if (cancelled || !serverDrafts) return;
+      setDrafts(serverDrafts);
+      localStore.setDrafts(serverDrafts);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canAccessTeamData, tgSessionToken, user]);
+
   // Refresh Telegram links whenever the user returns to the browser tab
   useEffect(() => {
     if (!tgConfigured) return;
-    const onFocus = () => void refreshTelegramReactions();
+    const onFocus = () => {
+      void refreshTelegramReactions();
+      if (tgSessionToken) void checkStoredTelegramSession(tgSessionToken);
+    };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void refreshTelegramReactions();
+        if (tgSessionToken) void checkStoredTelegramSession(tgSessionToken);
       }
     };
     window.addEventListener('focus', onFocus);
@@ -319,7 +379,7 @@ function AppShell() {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [tgConfigured, refreshTelegramReactions]);
+  }, [tgConfigured, refreshTelegramReactions, tgSessionToken, checkStoredTelegramSession]);
 
   // Poll Telegram reactions while the Lobbies tab is visible
   useEffect(() => {
@@ -377,14 +437,6 @@ function AppShell() {
         }
 
         const cloud = await fetchUserWorkspace(nextUser.uid);
-
-        if (cloud.drafts && cloud.drafts.length > 0) {
-          setDrafts(cloud.drafts);
-          localStore.setDrafts(cloud.drafts);
-        } else if (nextUser.emailVerified) {
-          const currentDrafts = localStore.getDrafts();
-          await Promise.all(currentDrafts.map((d) => saveDraftToCloud(nextUser.uid, d, true)));
-        }
 
         if (cloud.tactics && cloud.tactics.length > 0) {
           setTactics(cloud.tactics);
@@ -459,7 +511,18 @@ function AppShell() {
 
       void saveServerPlayerTiers(updated.id, updated.tiers, tgSessionToken).then((res) => {
         if (!res.ok) {
-          setRosterSaveError(res.message || 'Не удалось сохранить изменения');
+          if (res.status === 401 && !admin) {
+            setTgSessionValid(false);
+            setTgSessionToken(null);
+            try {
+              window.localStorage.removeItem('iron_mantis_tg_token');
+            } catch {
+              // storage unavailable
+            }
+            setRosterSaveError('Сессия Telegram устарела — подтвердите вход заново');
+          } else {
+            setRosterSaveError(res.message || 'Не удалось сохранить изменения');
+          }
           if (previous) {
             setPlayers(previous);
             localStore.setPlayers(previous);
@@ -472,6 +535,7 @@ function AppShell() {
 
   const handleSavePreset = useCallback(
     (preset: DraftPreset, isNew: boolean) => {
+      if (!canAccessTeamData) return;
       setDrafts((prev) => {
         const next = isNew
           ? [preset, ...prev]
@@ -479,25 +543,39 @@ function AppShell() {
         localStore.setDrafts(next);
         return next;
       });
+      void saveTeamDraft(preset, tgSessionToken).then((res) => {
+        if (res.ok && res.draft) {
+          setDrafts((prev) => {
+            const exists = prev.some((d) => d.id === res.draft!.id);
+            const next = exists
+              ? prev.map((d) => (d.id === res.draft!.id ? res.draft! : d))
+              : [res.draft!, ...prev];
+            localStore.setDrafts(next);
+            return next;
+          });
+        }
+      });
       if (user?.emailVerified) {
         saveDraftToCloud(user.uid, preset, isNew).catch((e) => console.error(e));
       }
     },
-    [user]
+    [canAccessTeamData, tgSessionToken, user]
   );
 
   const handleDeletePreset = useCallback(
     (id: string) => {
+      if (!canAccessTeamData) return;
       setDrafts((prev) => {
         const next = prev.filter((d) => d.id !== id);
         localStore.setDrafts(next);
         return next;
       });
+      void deleteTeamDraft(id, tgSessionToken);
       if (user?.emailVerified) {
         deleteDraftFromCloud(user.uid, id).catch((e) => console.error(e));
       }
     },
-    [user]
+    [canAccessTeamData, tgSessionToken, user]
   );
 
   const handleSaveTactic = useCallback(
@@ -770,6 +848,7 @@ function AppShell() {
         onRefreshReactions={refreshTelegramReactions}
         onTelegramSessionLinked={handleTelegramSessionLinked}
         onClearTelegramSession={handleClearTelegramSession}
+        needsReauth={needsTierReauth}
       />
 
       {authError && (
@@ -794,7 +873,7 @@ function AppShell() {
             draftsCount={drafts.length}
             onNavigate={handleNavigate}
             onOpenPlayer={handleOpenPlayer}
-            showGames={isTeamMember}
+            showGames={canAccessTeamData}
           />
         )}
 
@@ -811,6 +890,7 @@ function AppShell() {
             isAdmin={isAdmin}
             editablePlayerId={editablePlayerId}
             onOpenTelegramAuth={() => setTgAuthModalOpen(true)}
+            needsReauth={needsTierReauth}
             saveError={rosterSaveError}
             onClearSaveError={() => setRosterSaveError(null)}
           />
@@ -839,24 +919,26 @@ function AppShell() {
         {activeTab === 'draft' && (
           <DraftView
             players={players}
-            drafts={drafts}
+            drafts={canAccessTeamData ? drafts : []}
             activeDraft={activeDraft}
             onChangeActiveDraft={setActiveDraft}
             onSavePreset={handleSavePreset}
             onDeletePreset={handleDeletePreset}
             onOpenInSandbox={handleOpenInSandbox}
+            isTeamMember={canAccessTeamData}
           />
         )}
 
         {activeTab === 'sandbox' && (
           <SandboxView
-            drafts={drafts}
+            drafts={canAccessTeamData ? drafts : []}
             activeDraft={activeDraft}
-            tactics={tactics}
+            tactics={canAccessTeamData ? tactics : []}
             onSaveTactic={handleSaveTactic}
             onDeleteTactic={handleDeleteTactic}
             initialDraftToLoad={sandboxDraftToLoad}
             onClearInitialDraft={handleClearInitialDraft}
+            isTeamMember={canAccessTeamData}
           />
         )}
       </main>

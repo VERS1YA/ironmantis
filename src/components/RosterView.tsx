@@ -27,6 +27,7 @@ interface RosterViewProps {
   isAdmin: boolean;
   editablePlayerId: string | null;
   onOpenTelegramAuth: () => void;
+  needsReauth?: boolean;
   saveError?: string | null;
   onClearSaveError?: () => void;
 }
@@ -40,6 +41,7 @@ export function RosterView({
   isAdmin,
   editablePlayerId,
   onOpenTelegramAuth,
+  needsReauth = false,
   saveError,
   onClearSaveError,
 }: RosterViewProps) {
@@ -52,8 +54,8 @@ export function RosterView({
   const mainRoster = players.filter((p) => !p.isSub);
   const subs = players.filter((p) => p.isSub);
   const activePlayer = players.find((p) => p.id === selectedPlayerId) || null;
-  const canEditActive =
-    isAdmin || Boolean(activePlayer && editablePlayerId && activePlayer.id === editablePlayerId);
+  const isOwnCard = Boolean(activePlayer && editablePlayerId && activePlayer.id === editablePlayerId);
+  const canEditActive = isAdmin || (isOwnCard && !needsReauth);
 
   const assignedIds = useMemo(() => {
     if (!activePlayer) return new Set<string>();
@@ -186,15 +188,19 @@ export function RosterView({
               >
                 <Plus className="w-5 h-5" />
               </button>
-            ) : !editablePlayerId ? (
+            ) : !editablePlayerId || (isOwnCard && needsReauth) ? (
               <button
                 type="button"
                 onClick={onOpenTelegramAuth}
-                title="Авторизуйтесь, чтобы редактировать свой профиль"
+                title={
+                  isOwnCard && needsReauth
+                    ? 'Подтвердите вход в Telegram, чтобы редактировать тирлист'
+                    : 'Авторизуйтесь, чтобы редактировать свой профиль'
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/6 hover:bg-white/12 text-xs text-[#C4CCD4] hover:text-white transition-colors shrink-0"
               >
                 <Lock className="w-3.5 h-3.5 text-[#7A8694]" />
-                <span className="hidden sm:inline">Войти</span>
+                <span>{isOwnCard && needsReauth ? 'Подтвердить' : 'Войти'}</span>
               </button>
             ) : (
               <span
@@ -209,16 +215,27 @@ export function RosterView({
           {saveError && (
             <div className="px-3.5 py-2 text-xs text-red-200 bg-red-950/60 rounded-lg flex items-center justify-between gap-2">
               <span>{saveError}</span>
-              {onClearSaveError && (
-                <button
-                  type="button"
-                  onClick={onClearSaveError}
-                  className="text-red-300 hover:text-white"
-                  aria-label="Закрыть ошибку"
-                >
-                  ×
-                </button>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {needsReauth && (
+                  <button
+                    type="button"
+                    onClick={onOpenTelegramAuth}
+                    className="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-medium transition-colors"
+                  >
+                    Войти
+                  </button>
+                )}
+                {onClearSaveError && (
+                  <button
+                    type="button"
+                    onClick={onClearSaveError}
+                    className="text-red-300 hover:text-white"
+                    aria-label="Закрыть ошибку"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </section>

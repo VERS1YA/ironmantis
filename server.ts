@@ -275,12 +275,28 @@ interface StoredTgSession {
   updatedAt: string;
 }
 
+interface StoredTeamDraft {
+  id: string;
+  name: string;
+  note: string;
+  ourSide: 'blue' | 'red';
+  blueBans: string[];
+  redBans: string[];
+  bluePicks: string[];
+  redPicks: string[];
+  ourLineup: string[];
+  authorLabel?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface SyncStore {
   lastUpdateId: number;
   playerLinks: Record<string, PlayerLink>;
   lobbies: Record<string, TrackedLobby>;
   playerTiers: Record<string, StoredPlayerTiers>;
   tgSessions: Record<string, StoredTgSession>;
+  teamDrafts: Record<string, StoredTeamDraft>;
 }
 
 const DATA_DIR = process.env.DATA_DIR
@@ -289,11 +305,43 @@ const DATA_DIR = process.env.DATA_DIR
 const SYNC_FILE = path.join(DATA_DIR, 'telegram-sync.json');
 const REDIS_SYNC_KEY = 'iron-mantis:telegram-sync:v1';
 const CHAMP_ID_RE = /^[a-z0-9_-]{1,40}$/;
+const DRAFT_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
 const SESSION_HASH_RE = /^[a-f0-9]{64}$/;
 const MAX_TG_SESSIONS = 100;
+const MAX_TEAM_DRAFTS = 50;
 
 function createEmptyStore(): SyncStore {
-  return { lastUpdateId: 0, playerLinks: {}, lobbies: {}, playerTiers: {}, tgSessions: {} };
+  return {
+    lastUpdateId: 0,
+    playerLinks: {},
+    lobbies: {},
+    playerTiers: {},
+    tgSessions: {},
+    teamDrafts: {},
+  };
+}
+
+function sanitizeDraftSlotArray(raw: unknown, allowPlayerId = false): string[] {
+  const out: string[] = [];
+  const src = Array.isArray(raw) ? raw : [];
+  for (let i = 0; i < 5; i += 1) {
+    const val = src[i];
+    if (typeof val !== 'string') {
+      out.push('');
+      continue;
+    }
+    const clean = val.trim().toLowerCase().slice(0, 40);
+    if (!clean) {
+      out.push('');
+      continue;
+    }
+    if (allowPlayerId) {
+      out.push(KNOWN_ROSTER.some((p) => p.id === clean) ? clean : '');
+    } else {
+      out.push(CHAMP_ID_RE.test(clean) ? clean : '');
+    }
+  }
+  return out;
 }
 
 function hashSessionToken(rawToken: string): string {
@@ -429,6 +477,29 @@ function parseSyncStore(raw: string): SyncStore {
       }
     }
 
+    const teamDrafts: Record<string, StoredTeamDraft> = {};
+    if (parsed.teamDrafts && typeof parsed.teamDrafts === 'object') {
+      for (const [id, val] of Object.entries(parsed.teamDrafts)) {
+        if (!DRAFT_ID_RE.test(id) || !val || typeof val !== 'object') continue;
+        const d = val as Partial<StoredTeamDraft>;
+        const nowIso = new Date().toISOString();
+        teamDrafts[id] = {
+          id,
+          name: typeof d.name === 'string' ? d.name.trim().slice(0, 80) || 'Без названия' : 'Без названия',
+          note: typeof d.note === 'string' ? d.note.trim().slice(0, 400) : '',
+          ourSide: d.ourSide === 'red' ? 'red' : 'blue',
+          blueBans: sanitizeDraftSlotArray(d.blueBans),
+          redBans: sanitizeDraftSlotArray(d.redBans),
+          bluePicks: sanitizeDraftSlotArray(d.bluePicks),
+          redPicks: sanitizeDraftSlotArray(d.redPicks),
+          ourLineup: sanitizeDraftSlotArray(d.ourLineup, true),
+          ...(typeof d.authorLabel === 'string' ? { authorLabel: d.authorLabel.slice(0, 40) } : {}),
+          createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+          updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : nowIso,
+        };
+      }
+    }
+
     return {
       lastUpdateId:
         typeof parsed.lastUpdateId === 'number' && Number.isFinite(parsed.lastUpdateId)
@@ -438,6 +509,7 @@ function parseSyncStore(raw: string): SyncStore {
       lobbies,
       playerTiers,
       tgSessions,
+      teamDrafts,
     };
   } catch {
     return createEmptyStore();
@@ -488,6 +560,15 @@ async function hydrateSyncStoreFromRedis(): Promise<void> {
         }
       }
       syncStore.tgSessions = { ...remote.tgSessions, ...syncStore.tgSessions };
+      for (const [id, remoteDraft] of Object.entries(remote.teamDrafts)) {
+        const local = syncStore.teamDrafts[id];
+        if (
+          !local ||
+          new Date(remoteDraft.updatedAt).getTime() >= new Date(local.updatedAt).getTime()
+        ) {
+          syncStore.teamDrafts[id] = remoteDraft;
+        }
+      }
       pruneStore();
       writeLocalSyncFile();
     }
@@ -553,6 +634,17 @@ function pruneStore(): void {
       delete syncStore.tgSessions[k];
     }
   }
+  const draftKeys = Object.keys(syncStore.teamDrafts);
+  if (draftKeys.length > MAX_TEAM_DRAFTS) {
+    draftKeys.sort((a, b) => {
+      const ta = new Date(syncStore.teamDrafts[a].updatedAt).getTime() || 0;
+      const tb = new Date(syncStore.teamDrafts[b].updatedAt).getTime() || 0;
+      return ta - tb;
+    });
+    for (const k of draftKeys.slice(0, draftKeys.length - MAX_TEAM_DRAFTS)) {
+      delete syncStore.teamDrafts[k];
+    }
+  }
 }
 
 function writeLocalSyncFile(): void {
@@ -608,6 +700,16 @@ function schedulePersist(): void {
     writeLocalSyncFile();
     void flushSyncStoreToRedis();
   }, 250);
+}
+
+function persistNow(): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  pruneStore();
+  writeLocalSyncFile();
+  void flushSyncStoreToRedis();
 }
 
 function findLobbyByMessageId(messageId: number): TrackedLobby | null {
@@ -1362,7 +1464,7 @@ async function handleTelegramUpdate(
           tgUserKey: userKey,
           updatedAt: new Date().toISOString(),
         };
-        schedulePersist();
+        persistNow();
       } else {
         sess.status = 'awaiting_role';
       }
@@ -1561,6 +1663,9 @@ async function handleTelegramUpdate(
         tgName,
         boundSiteUid
       );
+      if (boundSiteUid || Object.keys(syncStore.tgSessions).length > 0) {
+        persistNow();
+      }
 
       await telegramApiCall(token, 'answerCallbackQuery', {
         callback_query_id: cb.id,
@@ -1982,6 +2087,14 @@ async function createServer() {
       return;
     }
     if (sess.status === 'linked' && sess.profile) {
+      const hash = hashSessionToken(sess.token);
+      if (!syncStore.tgSessions[hash]) {
+        syncStore.tgSessions[hash] = {
+          tgUserKey: sess.profile.tgUserKey,
+          updatedAt: new Date().toISOString(),
+        };
+        persistNow();
+      }
       const fresh = syncStore.playerLinks[sess.profile.tgUserKey];
       res.json({
         ok: true,
@@ -2006,6 +2119,48 @@ async function createServer() {
     res.json({ ok: true, status: sess.status });
   });
 
+  app.get('/api/telegram/me', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно' });
+        return;
+      }
+    }
+    const raw =
+      typeof req.headers['x-telegram-session'] === 'string'
+        ? req.headers['x-telegram-session'].trim().toLowerCase()
+        : '';
+    if (!/^[a-f0-9]{24}$/.test(raw)) {
+      res.json({ ok: true, valid: false });
+      return;
+    }
+    const sess = syncStore.tgSessions[hashSessionToken(raw)];
+    if (!sess) {
+      res.json({ ok: true, valid: false });
+      return;
+    }
+    const link = syncStore.playerLinks[sess.tgUserKey];
+    if (!link) {
+      res.json({ ok: true, valid: false });
+      return;
+    }
+    res.json({
+      ok: true,
+      valid: true,
+      profile: {
+        tgUserKey: link.tgUserKey,
+        playerId: link.playerId,
+        nickname: link.nickname,
+        role: link.role,
+        tgName: link.tgName,
+        ...(link.siteUid ? { siteUid: link.siteUid } : {}),
+        updatedAt: link.updatedAt,
+      },
+    });
+  });
+
   app.post('/api/telegram/logout', (req, res) => {
     const raw =
       typeof req.headers['x-telegram-session'] === 'string'
@@ -2015,7 +2170,7 @@ async function createServer() {
       const hash = hashSessionToken(raw);
       if (syncStore.tgSessions[hash]) {
         delete syncStore.tgSessions[hash];
-        schedulePersist();
+        persistNow();
       }
     }
     res.json({ ok: true });
@@ -2032,6 +2187,10 @@ async function createServer() {
     if (!KNOWN_ROSTER.some((p) => p.id === playerId)) {
       res.status(404).json({ ok: false, message: 'Профиль игрока не найден' });
       return;
+    }
+
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
     }
 
     let authorized = false;
@@ -2070,7 +2229,11 @@ async function createServer() {
     }
 
     if (!authenticated) {
-      res.status(401).json({ ok: false, message: 'Авторизуйтесь, чтобы редактировать свой тирлист' });
+      res.status(401).json({
+        ok: false,
+        code: 'session_invalid',
+        message: 'Авторизуйтесь, чтобы редактировать свой тирлист',
+      });
       return;
     }
     if (!authorized) {
@@ -2103,6 +2266,138 @@ async function createServer() {
     schedulePersist();
 
     res.json({ ok: true, playerId, tiers: next });
+  });
+
+  async function resolveTeamMember(req: express.Request): Promise<
+    | { ok: true; isAdmin: boolean; authorLabel: string }
+    | { ok: false; status: 401 | 403; message: string }
+  > {
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+    }
+
+    let authenticated = false;
+    const tgRaw =
+      typeof req.headers['x-telegram-session'] === 'string'
+        ? req.headers['x-telegram-session'].trim().toLowerCase()
+        : '';
+    if (/^[a-f0-9]{24}$/.test(tgRaw)) {
+      const sess = syncStore.tgSessions[hashSessionToken(tgRaw)];
+      if (sess) {
+        authenticated = true;
+        const link = syncStore.playerLinks[sess.tgUserKey];
+        if (link && KNOWN_ROSTER.some((p) => p.id === link.playerId)) {
+          return { ok: true, isAdmin: false, authorLabel: link.nickname };
+        }
+      }
+    }
+
+    if (req.headers.authorization) {
+      const user = await verifyFirebaseIdToken(req.headers.authorization);
+      if (user) {
+        authenticated = true;
+        if (user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+          return { ok: true, isAdmin: true, authorLabel: 'admin' };
+        }
+        const linked = Object.values(syncStore.playerLinks).find(
+          (l) =>
+            l.siteUid &&
+            l.siteUid === user.uid &&
+            KNOWN_ROSTER.some((p) => p.id === l.playerId)
+        );
+        if (linked) {
+          return { ok: true, isAdmin: false, authorLabel: linked.nickname };
+        }
+      }
+    }
+
+    if (!authenticated) {
+      return {
+        ok: false,
+        status: 401,
+        message: 'Авторизуйтесь в команде, чтобы видеть сохранённые драфты',
+      };
+    }
+    return {
+      ok: false,
+      status: 403,
+      message: 'Драфты команды доступны только участникам состава',
+    };
+  }
+
+  // Team-only saved drafts (players, captain, admin)
+  app.get('/api/team/drafts', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const authRes = await resolveTeamMember(req);
+    if (!authRes.ok) {
+      res.status(authRes.status).json({ ok: false, message: authRes.message });
+      return;
+    }
+    const list = Object.values(syncStore.teamDrafts).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+    res.json({ ok: true, drafts: list });
+  });
+
+  app.post('/api/team/drafts', async (req, res) => {
+    const authRes = await resolveTeamMember(req);
+    if (!authRes.ok) {
+      res.status(authRes.status).json({ ok: false, message: authRes.message });
+      return;
+    }
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+    const rawDraft =
+      body?.draft && typeof body.draft === 'object'
+        ? (body.draft as Record<string, unknown>)
+        : null;
+    if (!rawDraft) {
+      res.status(400).json({ ok: false, message: 'Некорректные данные драфта' });
+      return;
+    }
+
+    const rawId = typeof rawDraft.id === 'string' ? rawDraft.id.trim() : '';
+    const id = DRAFT_ID_RE.test(rawId) ? rawId : `draft-${Date.now()}`;
+    const existing = syncStore.teamDrafts[id];
+    const nowIso = new Date().toISOString();
+
+    const saved: StoredTeamDraft = {
+      id,
+      name: cleanText(rawDraft.name, 80) || 'Без названия',
+      note: cleanText(rawDraft.note, 400),
+      ourSide: rawDraft.ourSide === 'red' ? 'red' : 'blue',
+      blueBans: sanitizeDraftSlotArray(rawDraft.blueBans),
+      redBans: sanitizeDraftSlotArray(rawDraft.redBans),
+      bluePicks: sanitizeDraftSlotArray(rawDraft.bluePicks),
+      redPicks: sanitizeDraftSlotArray(rawDraft.redPicks),
+      ourLineup: sanitizeDraftSlotArray(rawDraft.ourLineup, true),
+      authorLabel: authRes.authorLabel,
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    syncStore.teamDrafts[id] = saved;
+    persistNow();
+
+    res.json({ ok: true, draft: saved });
+  });
+
+  app.delete('/api/team/drafts/:id', async (req, res) => {
+    const authRes = await resolveTeamMember(req);
+    if (!authRes.ok) {
+      res.status(authRes.status).json({ ok: false, message: authRes.message });
+      return;
+    }
+    const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!DRAFT_ID_RE.test(id)) {
+      res.status(400).json({ ok: false, message: 'Некорректный ID драфта' });
+      return;
+    }
+    if (syncStore.teamDrafts[id]) {
+      delete syncStore.teamDrafts[id];
+      persistNow();
+    }
+    res.json({ ok: true });
   });
 
   // Any verified signed-in user can generate a 1-time deep link code to bind their Telegram account

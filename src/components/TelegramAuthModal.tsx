@@ -29,6 +29,7 @@ interface TelegramAuthModalProps {
   onRefreshReactions: () => Promise<void>;
   onTelegramSessionLinked: (profile: TelegramPlayerLink, sessionToken?: string) => void;
   onClearTelegramSession: () => void;
+  needsReauth?: boolean;
 }
 
 function getRoleLabel(role: LobbyRole): string {
@@ -49,6 +50,7 @@ export function TelegramAuthModal({
   onRefreshReactions,
   onTelegramSessionLinked,
   onClearTelegramSession,
+  needsReauth = false,
 }: TelegramAuthModalProps) {
   const [authCode, setAuthCode] = useState<TelegramAuthCodeResult | null>(null);
   const [loginSession, setLoginSession] = useState<TelegramLoginSessionResult | null>(null);
@@ -89,7 +91,7 @@ export function TelegramAuthModal({
     setCopiedCmd(false);
     setSelectedPlayerId(myTelegramLink?.playerId || '');
 
-    if (!user && tgConfigured && !myTelegramLink) {
+    if (!user && tgConfigured && (!myTelegramLink || needsReauth)) {
       void startStandaloneSession();
     }
 
@@ -100,7 +102,7 @@ export function TelegramAuthModal({
     return () => window.removeEventListener('keydown', onKeyDown);
     // Reset cleanly when modal opens or auth mode changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, user, tgConfigured]);
+  }, [open, user, tgConfigured, needsReauth]);
 
   // Poll standalone Telegram login session until confirmed in bot
   useEffect(() => {
@@ -355,7 +357,7 @@ export function TelegramAuthModal({
               </div>
             )}
           </>
-        ) : activeProfile && !changingRole ? (
+        ) : activeProfile && !changingRole && !needsReauth ? (
           <div className="space-y-3">
             <div className="bg-[#16A34A]/16 rounded-xl px-3.5 py-3 flex items-center gap-2.5 text-xs text-[#86EFAC]">
               <Check className="w-4 h-4 shrink-0" />
@@ -408,6 +410,11 @@ export function TelegramAuthModal({
           </div>
         ) : (
           <div className="space-y-3">
+            {needsReauth && !errorText && (
+              <div className="bg-amber-500/12 rounded-xl px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
+                Подтвердите вход в Telegram, чтобы редактировать свой тирлист.
+              </div>
+            )}
             {errorText && (
               <div className="bg-red-950/60 rounded-xl px-3.5 py-2.5 text-xs text-red-200">
                 {errorText}

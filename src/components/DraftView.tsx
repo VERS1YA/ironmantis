@@ -44,6 +44,7 @@ interface DraftViewProps {
   onSavePreset: (preset: DraftPreset, isNew: boolean) => void;
   onDeletePreset: (id: string) => void;
   onOpenInSandbox: (draft: ActiveDraftState) => void;
+  isTeamMember: boolean;
 }
 
 type SlotSelection = {
@@ -70,6 +71,7 @@ export function DraftView({
   onSavePreset,
   onDeletePreset,
   onOpenInSandbox,
+  isTeamMember,
 }: DraftViewProps) {
   const [selectedSlot, setSelectedSlot] = useState<SlotSelection>({
     side: activeDraft.ourSide,
@@ -100,12 +102,13 @@ export function DraftView({
   }, [activeDraft]);
 
   const focusedPlayer: PlayerProfile | undefined = useMemo(() => {
+    if (!isTeamMember) return undefined;
     if (selectedSlot.kind !== 'pick' || selectedSlot.side !== activeDraft.ourSide) {
       return undefined;
     }
     const pid = activeDraft.ourLineup[selectedSlot.index] || DEFAULT_LINEUP_IDS[selectedSlot.index];
     return playerMap[pid];
-  }, [selectedSlot, activeDraft.ourSide, activeDraft.ourLineup, playerMap]);
+  }, [isTeamMember, selectedSlot, activeDraft.ourSide, activeDraft.ourLineup, playerMap]);
 
   const recommended = useMemo(() => {
     if (!focusedPlayer) return [];
@@ -252,7 +255,7 @@ export function DraftView({
           <div className="flex items-center gap-2 min-w-0">
             <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${side === 'blue' ? 'bg-sky-500' : 'bg-red-500'}`} />
             <h2 className="font-display text-lg font-semibold text-white tracking-wide truncate">
-              {isOurs ? 'Iron Mantis' : 'OPP'}
+              {!isTeamMember ? (side === 'blue' ? 'Синие' : 'Красные') : isOurs ? 'Iron Mantis' : 'OPP'}
             </h2>
           </div>
           <span className={`text-xs font-mono tabular-nums ${accent}`}>
@@ -300,7 +303,10 @@ export function DraftView({
             const cid = picks[idx];
             const champ = getChampion(cid);
             const active = isSelected(side, 'pick', idx);
-            const pid = isOurs ? activeDraft.ourLineup[idx] || DEFAULT_LINEUP_IDS[idx] : undefined;
+            const pid =
+              isTeamMember && isOurs
+                ? activeDraft.ourLineup[idx] || DEFAULT_LINEUP_IDS[idx]
+                : undefined;
             const player = pid ? playerMap[pid] : undefined;
             const tier = player && cid ? getPlayerTierForChampion(player, cid) : null;
 
@@ -336,7 +342,7 @@ export function DraftView({
                 </button>
 
                 <div className="flex items-center gap-1 shrink-0">
-                  {isOurs && players.some((p) => p.isSub) && (
+                  {isTeamMember && isOurs && players.some((p) => p.isSub) && (
                     <button
                       onClick={() => togglePlayerSub(idx)}
                       aria-label="Замена BrasL"
@@ -563,26 +569,28 @@ export function DraftView({
             </div>
           </div>
 
-          {/* Save Bar */}
-          <div className="pt-2 flex items-center gap-2">
-            <input
-              maxLength={80}
-              value={activeDraft.name}
-              onChange={(e) => onChangeActiveDraft({ ...activeDraft, name: e.target.value })}
-              placeholder="Название..."
-              className="flex-1 min-w-0 px-3 py-2 text-xs bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-            />
-            <button
-              onClick={handleSave}
-              aria-label="Сохранить"
-              className={`px-3.5 py-2 text-xs font-semibold text-white rounded-lg inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-                saveNotice ? 'bg-emerald-500' : 'bg-[#16A34A] hover:bg-[#15803D]'
-              }`}
-            >
-              <BookmarkPlus className="w-4 h-4" />
-              <span className="hidden sm:inline">{saveNotice ? 'OK' : 'Сохранить'}</span>
-            </button>
-          </div>
+          {/* Save Bar (team members only) */}
+          {isTeamMember && (
+            <div className="pt-2 flex items-center gap-2">
+              <input
+                maxLength={80}
+                value={activeDraft.name}
+                onChange={(e) => onChangeActiveDraft({ ...activeDraft, name: e.target.value })}
+                placeholder="Название..."
+                className="flex-1 min-w-0 px-3 py-2 text-xs bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+              />
+              <button
+                onClick={handleSave}
+                aria-label="Сохранить"
+                className={`px-3.5 py-2 text-xs font-semibold text-white rounded-lg inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                  saveNotice ? 'bg-emerald-500' : 'bg-[#16A34A] hover:bg-[#15803D]'
+                }`}
+              >
+                <BookmarkPlus className="w-4 h-4" />
+                <span className="hidden sm:inline">{saveNotice ? 'OK' : 'Сохранить'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className={`${mobilePane === 'red' ? 'block' : 'hidden'} xl:block`}>
@@ -590,19 +598,25 @@ export function DraftView({
         </div>
       </div>
 
-      {/* Saved Presets */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between pb-1">
-          <div className="inline-flex items-center gap-2">
-            <FolderOpen className="w-4 h-4 text-[#22C55E]" />
-            <h2 className="font-display text-xl font-semibold text-white tracking-wide">
-              Заготовки
-            </h2>
+      {/* Saved Team Presets (team members only) */}
+      {isTeamMember && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between pb-1">
+            <div className="inline-flex items-center gap-2">
+              <FolderOpen className="w-4 h-4 text-[#22C55E]" />
+              <h2 className="font-display text-xl font-semibold text-white tracking-wide">
+                Заготовки
+              </h2>
+            </div>
+            <span className="text-xs font-mono tabular-nums text-[#7A8694]">{drafts.length}</span>
           </div>
-          <span className="text-xs font-mono tabular-nums text-[#7A8694]">{drafts.length}</span>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {drafts.length === 0 ? (
+            <div className="bg-[#12161B] rounded-xl px-4 py-6 text-center text-xs text-[#7A8694]">
+              Пока нет сохранённых драфтов команды
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {drafts.map((preset) => (
             <div
               key={preset.id}
@@ -695,8 +709,10 @@ export function DraftView({
               </div>
             </div>
           ))}
-        </div>
-      </section>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

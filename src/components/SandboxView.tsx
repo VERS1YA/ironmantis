@@ -63,6 +63,7 @@ interface SandboxViewProps {
   onDeleteTactic: (id: string) => void;
   initialDraftToLoad?: ActiveDraftState | null;
   onClearInitialDraft?: () => void;
+  isTeamMember: boolean;
 }
 
 const DEFAULT_POSITIONS: Record<'blue' | 'red', Record<LaneRole, { x: number; y: number }>> = {
@@ -130,6 +131,7 @@ export function SandboxView({
   onDeleteTactic,
   initialDraftToLoad,
   onClearInitialDraft,
+  isTeamMember,
 }: SandboxViewProps) {
   const mapRef = useRef<HTMLDivElement>(null);
   const [mapImgFailed, setMapImgFailed] = useState(false);
@@ -172,8 +174,11 @@ export function SandboxView({
 
   const sourceDraft = useMemo(() => {
     if (loadedDraftName === EMPTY_DRAFT_STATE.name) return EMPTY_DRAFT_STATE;
-    return drafts.find((d) => d.name === loadedDraftName) || activeDraft;
-  }, [drafts, loadedDraftName, activeDraft]);
+    if (isTeamMember) {
+      return drafts.find((d) => d.name === loadedDraftName) || activeDraft;
+    }
+    return activeDraft;
+  }, [isTeamMember, drafts, loadedDraftName, activeDraft]);
 
   const getCoords = (e: React.PointerEvent<HTMLElement> | PointerEvent) => {
     const rect = mapRef.current?.getBoundingClientRect();
@@ -903,11 +908,12 @@ export function SandboxView({
               >
                 <option value="__current__">Текущий драфт</option>
                 <option value="__empty__">Пустой (роли)</option>
-                {drafts.map((d) => (
-                  <option key={d.id} value={d.name}>
-                    {d.name}
-                  </option>
-                ))}
+                {isTeamMember &&
+                  drafts.map((d) => (
+                    <option key={d.id} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
               </select>
               <button
                 onClick={() => loadDraftIntoMap(sourceDraft)}
@@ -967,56 +973,58 @@ export function SandboxView({
             </div>
           </section>
 
-          {/* Saved Tactics */}
-          <section className="bg-[#12161B] rounded-xl p-3.5 space-y-2.5">
-            <div className="flex items-center gap-2">
-              <input
-                maxLength={80}
-                value={tacticName}
-                onChange={(e) => setTacticName(e.target.value)}
-                placeholder="Схема..."
-                className="flex-1 min-w-0 px-3 py-2 text-xs bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-              />
-              <button
-                onClick={handleSaveTactic}
-                aria-label="Сохранить"
-                className="w-9 h-9 inline-flex items-center justify-center text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg shrink-0"
-              >
-                <BookmarkPlus className="w-4 h-4" />
-              </button>
-            </div>
-
-            {tactics.length > 0 && (
-              <div className="space-y-1.5 max-h-[180px] overflow-y-auto">
-                {tactics.map((setup) => (
-                  <div
-                    key={setup.id}
-                    className="flex items-center justify-between gap-2 p-2 bg-[#0B0E11] rounded-lg"
-                  >
-                    <button
-                      onClick={() => {
-                        setTokens(setup.tokens);
-                        setDestroyedTowers(setup.destroyedTowers);
-                        setLoadedDraftName(setup.draftName || 'Драфт');
-                        setStrokes([]);
-                      }}
-                      className="flex-1 min-w-0 inline-flex items-center gap-2 text-left"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
-                      <span className="text-xs font-medium text-white truncate">{setup.name}</span>
-                    </button>
-                    <button
-                      onClick={() => onDeleteTactic(setup.id)}
-                      aria-label="Удалить"
-                      className="w-7 h-7 inline-flex items-center justify-center rounded-md text-[#7A8694] hover:text-red-400"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+          {/* Saved Tactics (team members only) */}
+          {isTeamMember && (
+            <section className="bg-[#12161B] rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <input
+                  maxLength={80}
+                  value={tacticName}
+                  onChange={(e) => setTacticName(e.target.value)}
+                  placeholder="Схема..."
+                  className="flex-1 min-w-0 px-3 py-2 text-xs bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+                />
+                <button
+                  onClick={handleSaveTactic}
+                  aria-label="Сохранить"
+                  className="w-9 h-9 inline-flex items-center justify-center text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg shrink-0"
+                >
+                  <BookmarkPlus className="w-4 h-4" />
+                </button>
               </div>
-            )}
-          </section>
+
+              {tactics.length > 0 && (
+                <div className="space-y-1.5 max-h-[180px] overflow-y-auto">
+                  {tactics.map((setup) => (
+                    <div
+                      key={setup.id}
+                      className="flex items-center justify-between gap-2 p-2 bg-[#0B0E11] rounded-lg"
+                    >
+                      <button
+                        onClick={() => {
+                          setTokens(setup.tokens);
+                          setDestroyedTowers(setup.destroyedTowers);
+                          setLoadedDraftName(setup.draftName || 'Драфт');
+                          setStrokes([]);
+                        }}
+                        className="flex-1 min-w-0 inline-flex items-center gap-2 text-left"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+                        <span className="text-xs font-medium text-white truncate">{setup.name}</span>
+                      </button>
+                      <button
+                        onClick={() => onDeleteTactic(setup.id)}
+                        aria-label="Удалить"
+                        className="w-7 h-7 inline-flex items-center justify-center rounded-md text-[#7A8694] hover:text-red-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       </div>
     </div>

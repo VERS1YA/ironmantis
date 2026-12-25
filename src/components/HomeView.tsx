@@ -341,7 +341,9 @@ export function HomeView({
           <Crosshair className="w-5 h-5 text-[#22C55E] shrink-0" />
           <div className="text-center sm:text-left">
             <div className="text-xs sm:text-sm font-semibold text-white">Драфт</div>
-            <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">{draftsCount}</div>
+            <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">
+              {showGames ? draftsCount : '5×5'}
+            </div>
           </div>
         </button>
 
