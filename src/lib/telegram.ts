@@ -129,6 +129,63 @@ export async function createTelegramAuthCode(params: {
   }
 }
 
+export interface TelegramLoginSessionResult {
+  ok: boolean;
+  sessionToken?: string;
+  command?: string;
+  botUsername?: string;
+  deepLink?: string;
+  expiresAt?: number;
+  message?: string;
+}
+
+export interface TelegramLoginPollResult {
+  ok: boolean;
+  status: 'pending' | 'awaiting_role' | 'linked' | 'expired';
+  profile?: TelegramPlayerLink;
+}
+
+export async function createTelegramLoginSession(): Promise<TelegramLoginSessionResult> {
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const user = auth.currentUser;
+    if (user) {
+      try {
+        headers.Authorization = `Bearer ${await user.getIdToken()}`;
+      } catch {
+        // proceed without Google token
+      }
+    }
+    const resp = await fetch('/api/telegram/session', {
+      method: 'POST',
+      headers,
+      cache: 'no-store',
+    });
+    const data = (await resp.json()) as TelegramLoginSessionResult;
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message || 'Не удалось создать ссылку для входа' };
+    }
+    return data;
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function pollTelegramLoginSession(
+  sessionToken: string
+): Promise<TelegramLoginPollResult> {
+  try {
+    const resp = await fetch(
+      `/api/telegram/session?token=${encodeURIComponent(sessionToken)}`,
+      { cache: 'no-store' }
+    );
+    if (!resp.ok) return { ok: false, status: 'expired' };
+    return (await resp.json()) as TelegramLoginPollResult;
+  } catch {
+    return { ok: false, status: 'pending' };
+  }
+}
+
 export async function sendTelegramNotification(
   action: TelegramNotifyAction,
   lobby: MatchLobby,

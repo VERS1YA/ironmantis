@@ -113,6 +113,17 @@ function AppShell() {
   const [tgAuthModalOpen, setTgAuthModalOpen] = useState(false);
   const [tgReactions, setTgReactions] = useState<TelegramReactionsMap>({});
   const [tgPlayerLinks, setTgPlayerLinks] = useState<Record<string, TelegramPlayerLink>>({});
+  const [tgSessionProfile, setTgSessionProfile] = useState<TelegramPlayerLink | null>(() => {
+    try {
+      const raw = window.localStorage.getItem('iron_mantis_tg_profile');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<TelegramPlayerLink>;
+      if (!parsed.tgUserKey || !parsed.nickname || !parsed.role) return null;
+      return parsed as TelegramPlayerLink;
+    } catch {
+      return null;
+    }
+  });
 
   const [activeDraft, setActiveDraft] = useState<ActiveDraftState>(() =>
     createInitialActiveDraft(localStore.getDrafts())
@@ -126,17 +137,52 @@ function AppShell() {
   const isAdmin = isAdminUser(user);
 
   const myTelegramLink = useMemo(() => {
-    if (!user) return null;
-    return (
-      Object.values(tgPlayerLinks).find((link) => link.siteUid && link.siteUid === user.uid) ||
-      null
-    );
-  }, [tgPlayerLinks, user]);
+    if (user) {
+      const linked = Object.values(tgPlayerLinks).find(
+        (link) => link.siteUid && link.siteUid === user.uid
+      );
+      if (linked) return linked;
+    }
+    if (tgSessionProfile) {
+      return tgPlayerLinks[tgSessionProfile.tgUserKey] || tgSessionProfile;
+    }
+    return null;
+  }, [tgPlayerLinks, user, tgSessionProfile]);
+
+  const handleTelegramSessionLinked = useCallback((profile: TelegramPlayerLink) => {
+    setTgSessionProfile(profile);
+    try {
+      window.localStorage.setItem('iron_mantis_tg_profile', JSON.stringify(profile));
+    } catch {
+      // storage unavailable
+    }
+    setTgPlayerLinks((prev) => ({ ...prev, [profile.tgUserKey]: profile }));
+  }, []);
+
+  const handleClearTelegramSession = useCallback(() => {
+    setTgSessionProfile(null);
+    try {
+      window.localStorage.removeItem('iron_mantis_tg_profile');
+    } catch {
+      // storage unavailable
+    }
+  }, []);
 
   const refreshTelegramReactions = useCallback(async () => {
     const data = await fetchTelegramReactions();
     setTgReactions(data.lobbies);
     setTgPlayerLinks(data.playerLinks);
+    setTgSessionProfile((prev) => {
+      if (!prev) return null;
+      const fresh = data.playerLinks[prev.tgUserKey];
+      if (!fresh) return prev;
+      try {
+        window.localStorage.setItem('iron_mantis_tg_profile', JSON.stringify(fresh));
+      } catch {
+        // storage unavailable
+      }
+      return fresh;
+    });
   }, []);
 
   // Test connection + fetch public shared roster, event, lobbies & Telegram status on boot
@@ -170,6 +216,23 @@ function AppShell() {
     });
   }, []);
 
+  // Refresh Telegram links whenever the user returns to the browser tab
+  useEffect(() => {
+    if (!tgConfigured) return;
+    const onFocus = () => void refreshTelegramReactions();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshTelegramReactions();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [tgConfigured, refreshTelegramReactions]);
+
   // Poll Telegram reactions while the Lobbies tab is visible
   useEffect(() => {
     if (activeTab !== 'lobbies' || !tgConfigured) return;
@@ -179,15 +242,8 @@ function AppShell() {
         refreshTelegramReactions();
       }
     }, 4000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        refreshTelegramReactions();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [activeTab, tgConfigured, refreshTelegramReactions]);
 
@@ -599,6 +655,9 @@ function AppShell() {
         botUsername={tgBotUsername}
         tgConfigured={tgConfigured}
         onSignInGoogle={handleSignIn}
+        onRefreshReactions={refreshTelegramReactions}
+        onTelegramSessionLinked={handleTelegramSessionLinked}
+        onClearTelegramSession={handleClearTelegramSession}
       />
 
       {authError && (

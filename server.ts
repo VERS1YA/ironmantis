@@ -213,6 +213,22 @@ interface PendingAuthCode {
   expiresAt: number;
 }
 
+interface PendingLoginSession {
+  token: string;
+  code: string;
+  siteUid?: string;
+  status: 'pending' | 'awaiting_role' | 'linked';
+  tgUserKey?: string;
+  profile?: {
+    tgUserKey: string;
+    playerId: string;
+    nickname: string;
+    role: RoleValue;
+    tgName: string;
+  };
+  expiresAt: number;
+}
+
 interface TrackedTgReaction {
   id: string;
   displayName: string;
@@ -359,6 +375,8 @@ function parseSyncStore(raw: string): SyncStore {
 
 const syncStore: SyncStore = loadSyncStore();
 const pendingAuthCodes = new Map<string, PendingAuthCode>();
+const pendingLoginSessions = new Map<string, PendingLoginSession>();
+const loginCodeToToken = new Map<string, string>();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let redisWriteInFlight = false;
 let redisWriteDirty = false;
@@ -411,6 +429,22 @@ function prunePendingCodes(): void {
     let count = 0;
     for (const k of pendingAuthCodes.keys()) {
       pendingAuthCodes.delete(k);
+      count += 1;
+      if (count >= excess) break;
+    }
+  }
+  for (const [tok, sess] of pendingLoginSessions) {
+    if (sess.expiresAt <= now) {
+      pendingLoginSessions.delete(tok);
+      loginCodeToToken.delete(sess.code);
+    }
+  }
+  if (pendingLoginSessions.size > MAX_PENDING_CODES) {
+    const excess = pendingLoginSessions.size - MAX_PENDING_CODES;
+    let count = 0;
+    for (const [tok, sess] of pendingLoginSessions) {
+      pendingLoginSessions.delete(tok);
+      loginCodeToToken.delete(sess.code);
       count += 1;
       if (count >= excess) break;
     }
@@ -1155,6 +1189,58 @@ async function handleTelegramUpdate(
       return;
     }
 
+    // Handle /start s_<code> login session deep-link from the website
+    const sessMatch = text.match(/^\/start(?:@\w+)?\s+s_([a-f0-9]{12})$/i);
+    if (isPrivate && sessMatch) {
+      prunePendingCodes();
+      const code = sessMatch[1].toLowerCase();
+      const sessToken = loginCodeToToken.get(code);
+      const sess = sessToken ? pendingLoginSessions.get(sessToken) : undefined;
+      if (!sess || sess.expiresAt <= Date.now()) {
+        await telegramApiCall(token, 'sendMessage', {
+          chat_id: msgChatId,
+          text: '⚠️ Ссылка для входа устарела. Нажмите «Авторизация через Telegram» на сайте, чтобы получить новую.',
+        });
+        return;
+      }
+
+      const allowed = await isMemberOfTeamChat(
+        token,
+        teamChatId,
+        msg.from.id as number | string
+      );
+      if (!allowed) {
+        await telegramApiCall(token, 'sendMessage', {
+          chat_id: msgChatId,
+          text: '🔒 Вход доступен только участникам командного чата Iron Mantis.',
+        });
+        return;
+      }
+
+      sess.tgUserKey = userKey;
+      const existing = syncStore.playerLinks[userKey];
+      if (existing) {
+        if (sess.siteUid && existing.siteUid !== sess.siteUid) {
+          existing.siteUid = sess.siteUid;
+          existing.updatedAt = new Date().toISOString();
+          schedulePersist();
+        }
+        sess.status = 'linked';
+        sess.profile = {
+          tgUserKey: userKey,
+          playerId: existing.playerId,
+          nickname: existing.nickname,
+          role: existing.role,
+          tgName: existing.tgName || tgName,
+        };
+      } else {
+        sess.status = 'awaiting_role';
+      }
+
+      await sendAuthMenuToChat(token, msgChatId, userKey, false);
+      return;
+    }
+
     // Handle /start, /auth, /me
     const isStartOrAuth = /^\/(?:start|auth)(?:@\w+)?(?:\s+auth)?$/i.test(text);
     const isMe = /^\/me(?:@\w+)?$/i.test(text);
@@ -1251,12 +1337,30 @@ async function handleTelegramUpdate(
         return;
       }
 
+      // Complete any active website login session waiting for this Telegram user
+      let boundSiteUid: string | undefined;
+      prunePendingCodes();
+      for (const sess of pendingLoginSessions.values()) {
+        if (sess.tgUserKey === userKey) {
+          sess.status = 'linked';
+          sess.profile = {
+            tgUserKey: userKey,
+            playerId: player.id,
+            nickname: player.nickname,
+            role: player.role,
+            tgName,
+          };
+          if (sess.siteUid) boundSiteUid = sess.siteUid;
+        }
+      }
+
       const updatedLobbies = applyPlayerLinkToStore(
         userKey,
         player.id,
         player.nickname,
         player.role,
-        tgName
+        tgName,
+        boundSiteUid
       );
 
       await telegramApiCall(token, 'answerCallbackQuery', {
@@ -1622,6 +1726,84 @@ async function createServer() {
     }
     res.set('Cache-Control', 'no-store');
     res.json({ lobbies: result, playerLinks: syncStore.playerLinks });
+  });
+
+  // Standalone website login session via Telegram bot (works with or without Google sign-in)
+  app.post('/api/telegram/session', async (req, res) => {
+    const { configured } = getTelegramCredentials();
+    if (!configured || !cachedBotUsername) {
+      res.status(503).json({
+        ok: false,
+        message: 'Telegram-бот ещё запускается или не настроен',
+      });
+      return;
+    }
+
+    const maybeUser = req.headers.authorization
+      ? await verifyFirebaseIdToken(req.headers.authorization)
+      : null;
+
+    prunePendingCodes();
+    const sessionToken = crypto.randomBytes(12).toString('hex');
+    const code = crypto.randomBytes(6).toString('hex');
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+
+    pendingLoginSessions.set(sessionToken, {
+      token: sessionToken,
+      code,
+      ...(maybeUser?.uid ? { siteUid: maybeUser.uid } : {}),
+      status: 'pending',
+      expiresAt,
+    });
+    loginCodeToToken.set(code, sessionToken);
+
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      sessionToken,
+      command: `/start s_${code}`,
+      botUsername: cachedBotUsername,
+      deepLink: `https://t.me/${cachedBotUsername}?start=s_${code}`,
+      expiresAt,
+    });
+  });
+
+  app.get('/api/telegram/session', (req, res) => {
+    const token = typeof req.query.token === 'string' ? req.query.token.trim().toLowerCase() : '';
+    if (!/^[a-f0-9]{24}$/.test(token)) {
+      res.status(400).json({ ok: false, status: 'expired' });
+      return;
+    }
+    prunePendingCodes();
+    const sess = pendingLoginSessions.get(token);
+    res.set('Cache-Control', 'no-store');
+    if (!sess) {
+      res.json({ ok: true, status: 'expired' });
+      return;
+    }
+    if (sess.status === 'linked' && sess.profile) {
+      const fresh = syncStore.playerLinks[sess.profile.tgUserKey];
+      res.json({
+        ok: true,
+        status: 'linked',
+        profile: fresh
+          ? {
+              tgUserKey: fresh.tgUserKey,
+              playerId: fresh.playerId,
+              nickname: fresh.nickname,
+              role: fresh.role,
+              tgName: fresh.tgName,
+              ...(fresh.siteUid ? { siteUid: fresh.siteUid } : {}),
+              updatedAt: fresh.updatedAt,
+            }
+          : {
+              ...sess.profile,
+              updatedAt: new Date().toISOString(),
+            },
+      });
+      return;
+    }
+    res.json({ ok: true, status: sess.status });
   });
 
   // Any verified signed-in user can generate a 1-time deep link code to bind their Telegram account
