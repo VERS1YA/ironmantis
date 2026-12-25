@@ -186,6 +186,73 @@ export async function pollTelegramLoginSession(
   }
 }
 
+export async function revokeTelegramSession(sessionToken: string): Promise<void> {
+  try {
+    await fetch('/api/telegram/logout', {
+      method: 'POST',
+      headers: { 'X-Telegram-Session': sessionToken },
+    });
+  } catch {
+    // ignore network failures during logout
+  }
+}
+
+export interface ServerPlayerTiers {
+  S: string[];
+  A: string[];
+  B: string[];
+  C: string[];
+  D: string[];
+  updatedAt: string;
+}
+
+export async function fetchServerPlayerTiers(): Promise<Record<string, ServerPlayerTiers>> {
+  try {
+    const resp = await fetch('/api/players/tiers', { cache: 'no-store' });
+    if (!resp.ok) return {};
+    const data = (await resp.json()) as { tiers?: Record<string, ServerPlayerTiers> };
+    return data.tiers && typeof data.tiers === 'object' ? data.tiers : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveServerPlayerTiers(
+  playerId: string,
+  tiers: { S: string[]; A: string[]; B: string[]; C: string[]; D: string[] },
+  tgSessionToken?: string | null
+): Promise<TelegramNotifyResult> {
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (tgSessionToken) {
+      headers['X-Telegram-Session'] = tgSessionToken;
+    }
+    const user = auth.currentUser;
+    if (user) {
+      try {
+        headers.Authorization = `Bearer ${await user.getIdToken()}`;
+      } catch {
+        // fallback to Telegram session token if present
+      }
+    }
+    const resp = await fetch(`/api/players/${encodeURIComponent(playerId)}/tiers`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ tiers }),
+    });
+    const data = (await resp.json()) as TelegramNotifyResult;
+    if (!resp.ok || !data.ok) {
+      return {
+        ok: false,
+        message: data.message || 'Не удалось сохранить тирлист',
+      };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
 export async function sendTelegramNotification(
   action: TelegramNotifyAction,
   lobby: MatchLobby,

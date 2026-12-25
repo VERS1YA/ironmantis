@@ -44,10 +44,14 @@ import {
   saveTacticToCloud,
 } from './lib/storage';
 import {
+  fetchServerPlayerTiers,
   fetchTelegramReactions,
   fetchTelegramStatus,
   linkTelegramUserToPlayer,
+  revokeTelegramSession,
+  saveServerPlayerTiers,
   sendTelegramNotification,
+  type ServerPlayerTiers,
   type TelegramNotifyResult,
 } from './lib/telegram';
 import type {
@@ -66,7 +70,7 @@ import type {
 const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
   { id: 'home', label: 'Главная', Icon: Home },
   { id: 'roster', label: 'Состав', Icon: Users },
-  { id: 'lobbies', label: 'Лобби', Icon: CalendarClock },
+  { id: 'lobbies', label: 'Игры', Icon: CalendarClock },
   { id: 'draft', label: 'Драфт', Icon: Crosshair },
   { id: 'sandbox', label: 'Карта', Icon: Map },
 ];
@@ -124,6 +128,14 @@ function AppShell() {
       return null;
     }
   });
+  const [tgSessionToken, setTgSessionToken] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('iron_mantis_tg_token');
+    } catch {
+      return null;
+    }
+  });
+  const [rosterSaveError, setRosterSaveError] = useState<string | null>(null);
 
   const [activeDraft, setActiveDraft] = useState<ActiveDraftState>(() =>
     createInitialActiveDraft(localStore.getDrafts())
@@ -149,29 +161,98 @@ function AppShell() {
     return null;
   }, [tgPlayerLinks, user, tgSessionProfile]);
 
-  const handleTelegramSessionLinked = useCallback((profile: TelegramPlayerLink) => {
-    setTgSessionProfile(profile);
-    try {
-      window.localStorage.setItem('iron_mantis_tg_profile', JSON.stringify(profile));
-    } catch {
-      // storage unavailable
+  const editablePlayerId = myTelegramLink?.playerId || null;
+  const isTeamMember = isAdmin || Boolean(myTelegramLink);
+  const visibleNavItems = useMemo(
+    () => (isTeamMember ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id !== 'lobbies')),
+    [isTeamMember]
+  );
+
+  // Redirect non-team members away from the restricted Games tab
+  useEffect(() => {
+    if (!isTeamMember && activeTab === 'lobbies') {
+      setActiveTab('home');
     }
-    setTgPlayerLinks((prev) => ({ ...prev, [profile.tgUserKey]: profile }));
-  }, []);
+  }, [isTeamMember, activeTab]);
+
+  const mergeServerTiers = useCallback(
+    (base: PlayerProfile[], overrides: Record<string, ServerPlayerTiers>): PlayerProfile[] => {
+      if (!overrides || Object.keys(overrides).length === 0) return base;
+      let changed = false;
+      const next = base.map((p) => {
+        const remote = overrides[p.id];
+        if (!remote) return p;
+        const remoteTime = new Date(remote.updatedAt).getTime() || 0;
+        const localTime = p.updatedAt ? new Date(p.updatedAt).getTime() || 0 : 0;
+        if (remoteTime >= localTime) {
+          changed = true;
+          return {
+            ...p,
+            tiers: {
+              S: remote.S,
+              A: remote.A,
+              B: remote.B,
+              C: remote.C,
+              D: remote.D,
+            },
+            updatedAt: remote.updatedAt,
+          };
+        }
+        return p;
+      });
+      return changed ? next : base;
+    },
+    []
+  );
+
+  const handleTelegramSessionLinked = useCallback(
+    (profile: TelegramPlayerLink, sessionToken?: string) => {
+      setTgSessionProfile(profile);
+      setRosterSaveError(null);
+      try {
+        window.localStorage.setItem('iron_mantis_tg_profile', JSON.stringify(profile));
+        if (sessionToken) {
+          window.localStorage.setItem('iron_mantis_tg_token', sessionToken);
+        }
+      } catch {
+        // storage unavailable
+      }
+      if (sessionToken) {
+        setTgSessionToken(sessionToken);
+      }
+      setTgPlayerLinks((prev) => ({ ...prev, [profile.tgUserKey]: profile }));
+    },
+    []
+  );
 
   const handleClearTelegramSession = useCallback(() => {
+    if (tgSessionToken) {
+      void revokeTelegramSession(tgSessionToken);
+    }
     setTgSessionProfile(null);
+    setTgSessionToken(null);
     try {
       window.localStorage.removeItem('iron_mantis_tg_profile');
+      window.localStorage.removeItem('iron_mantis_tg_token');
     } catch {
       // storage unavailable
     }
-  }, []);
+  }, [tgSessionToken]);
 
   const refreshTelegramReactions = useCallback(async () => {
-    const data = await fetchTelegramReactions();
+    const [data, tiers] = await Promise.all([
+      fetchTelegramReactions(),
+      fetchServerPlayerTiers(),
+    ]);
     setTgReactions(data.lobbies);
     setTgPlayerLinks(data.playerLinks);
+    if (Object.keys(tiers).length > 0) {
+      setPlayers((prev) => {
+        const merged = mergeServerTiers(prev, tiers);
+        if (merged !== prev) localStore.setPlayers(merged);
+        return merged;
+      });
+    }
     setTgSessionProfile((prev) => {
       if (!prev) return null;
       const fresh = data.playerLinks[prev.tgUserKey];
@@ -183,7 +264,7 @@ function AppShell() {
       }
       return fresh;
     });
-  }, []);
+  }, [mergeServerTiers]);
 
   // Test connection + fetch public shared roster, event, lobbies & Telegram status on boot
   useEffect(() => {
@@ -196,10 +277,12 @@ function AppShell() {
       setTgReactions(data.lobbies);
       setTgPlayerLinks(data.playerLinks);
     });
-    fetchSharedPlayers().then((shared) => {
-      if (shared && shared.length > 0) {
-        setPlayers(shared);
-        localStore.setPlayers(shared);
+    Promise.all([fetchSharedPlayers(), fetchServerPlayerTiers()]).then(([shared, tiers]) => {
+      const base = shared && shared.length > 0 ? shared : localStore.getPlayers();
+      const merged = mergeServerTiers(base, tiers);
+      if ((shared && shared.length > 0) || merged !== base) {
+        setPlayers(merged);
+        localStore.setPlayers(merged);
       }
     });
     fetchSharedEvent().then((sharedEvent) => {
@@ -208,13 +291,18 @@ function AppShell() {
         localStore.setEvent(sharedEvent);
       }
     });
+  }, []);
+
+  // Load team games only for authenticated team members (admin or Telegram-linked player)
+  useEffect(() => {
+    if (!isTeamMember) return;
     fetchSharedLobbies().then((sharedLobbies) => {
       if (sharedLobbies.length > 0) {
         setLobbies(sharedLobbies);
         localStore.setLobbies(sharedLobbies);
       }
     });
-  }, []);
+  }, [isTeamMember]);
 
   // Refresh Telegram links whenever the user returns to the browser tab
   useEffect(() => {
@@ -254,11 +342,15 @@ function AppShell() {
 
       setSyncing(true);
       try {
-        // Load official shared roster
-        const sharedPlayers = await fetchSharedPlayers();
+        // Load official shared roster + latest per-player tier-list edits
+        const [sharedPlayers, serverTiers] = await Promise.all([
+          fetchSharedPlayers(),
+          fetchServerPlayerTiers(),
+        ]);
         if (sharedPlayers && sharedPlayers.length > 0) {
-          setPlayers(sharedPlayers);
-          localStore.setPlayers(sharedPlayers);
+          const merged = mergeServerTiers(sharedPlayers, serverTiers);
+          setPlayers(merged);
+          localStore.setPlayers(merged);
         } else if (isAdminUser(nextUser)) {
           // Only verified admin can seed the shared /players collection
           const currentPlayers = localStore.getPlayers();
@@ -276,10 +368,12 @@ function AppShell() {
           await saveSharedEventToCloud(nextUser.uid, localStore.getEvent());
         }
 
-        const sharedLobbies = await fetchSharedLobbies();
-        if (sharedLobbies.length > 0) {
-          setLobbies(sharedLobbies);
-          localStore.setLobbies(sharedLobbies);
+        if (isAdminUser(nextUser)) {
+          const sharedLobbies = await fetchSharedLobbies();
+          if (sharedLobbies.length > 0) {
+            setLobbies(sharedLobbies);
+            localStore.setLobbies(sharedLobbies);
+          }
         }
 
         const cloud = await fetchUserWorkspace(nextUser.uid);
@@ -346,17 +440,34 @@ function AppShell() {
 
   const handleUpdatePlayer = useCallback(
     (updated: PlayerProfile) => {
-      if (!isAdminUser(user)) return;
+      const admin = isAdminUser(user);
+      const isOwnProfile = Boolean(editablePlayerId && updated.id === editablePlayerId);
+      if (!admin && !isOwnProfile) return;
+
+      setRosterSaveError(null);
+      let previous: PlayerProfile[] | null = null;
       setPlayers((prev) => {
+        previous = prev;
         const next = prev.map((p) => (p.id === updated.id ? updated : p));
         localStore.setPlayers(next);
         return next;
       });
-      if (user) {
+
+      if (admin && user) {
         saveSharedPlayerToCloud(user.uid, updated).catch((e) => console.error(e));
       }
+
+      void saveServerPlayerTiers(updated.id, updated.tiers, tgSessionToken).then((res) => {
+        if (!res.ok) {
+          setRosterSaveError(res.message || 'Не удалось сохранить изменения');
+          if (previous) {
+            setPlayers(previous);
+            localStore.setPlayers(previous);
+          }
+        }
+      });
     },
-    [user]
+    [user, editablePlayerId, tgSessionToken]
   );
 
   const handleSavePreset = useCallback(
@@ -576,7 +687,7 @@ function AppShell() {
           </div>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
-            {NAV_ITEMS.map(({ id, label, Icon }) => {
+            {visibleNavItems.map(({ id, label, Icon }) => {
               const active = activeTab === id;
               return (
                 <button
@@ -643,6 +754,7 @@ function AppShell() {
         onSignOut={handleSignOut}
         onTelegramAuth={() => setTgAuthModalOpen(true)}
         tgLinkedNickname={myTelegramLink?.nickname}
+        isTeamMember={isTeamMember}
         syncing={syncing}
       />
 
@@ -682,6 +794,7 @@ function AppShell() {
             draftsCount={drafts.length}
             onNavigate={handleNavigate}
             onOpenPlayer={handleOpenPlayer}
+            showGames={isTeamMember}
           />
         )}
 
@@ -689,14 +802,21 @@ function AppShell() {
           <RosterView
             players={players}
             selectedPlayerId={selectedPlayerId}
-            onSelectPlayer={setSelectedPlayerId}
+            onSelectPlayer={(id) => {
+              setRosterSaveError(null);
+              setSelectedPlayerId(id);
+            }}
             onUpdatePlayer={handleUpdatePlayer}
             onUsePlayerInDraft={() => handleNavigate('draft')}
             isAdmin={isAdmin}
+            editablePlayerId={editablePlayerId}
+            onOpenTelegramAuth={() => setTgAuthModalOpen(true)}
+            saveError={rosterSaveError}
+            onClearSaveError={() => setRosterSaveError(null)}
           />
         )}
 
-        {activeTab === 'lobbies' && (
+        {activeTab === 'lobbies' && isTeamMember && (
           <LobbyView
             lobbies={lobbies}
             players={players}
@@ -743,9 +863,11 @@ function AppShell() {
 
       <nav
         aria-label="Мобильная навигация"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] bg-[#0E1217]/95 backdrop-blur-md grid grid-cols-5"
+        className={`md:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] bg-[#0E1217]/95 backdrop-blur-md grid ${
+          isTeamMember ? 'grid-cols-5' : 'grid-cols-4'
+        }`}
       >
-        {NAV_ITEMS.map(({ id, label, Icon }) => {
+        {visibleNavItems.map(({ id, label, Icon }) => {
           const active = activeTab === id;
           return (
             <button
@@ -767,7 +889,7 @@ function AppShell() {
         <div className="max-w-[1360px] mx-auto px-6 flex items-center justify-between text-xs text-[#6B7685]">
           <span>Iron Mantis</span>
           <div className="flex items-center gap-4">
-            {NAV_ITEMS.map(({ id, label, Icon }) => (
+            {visibleNavItems.map(({ id, label, Icon }) => (
               <button
                 key={id}
                 onClick={() => handleNavigate(id)}

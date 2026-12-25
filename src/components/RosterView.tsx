@@ -25,6 +25,10 @@ interface RosterViewProps {
   onUpdatePlayer: (player: PlayerProfile) => void;
   onUsePlayerInDraft: (playerId: string) => void;
   isAdmin: boolean;
+  editablePlayerId: string | null;
+  onOpenTelegramAuth: () => void;
+  saveError?: string | null;
+  onClearSaveError?: () => void;
 }
 
 export function RosterView({
@@ -34,6 +38,10 @@ export function RosterView({
   onUpdatePlayer,
   onUsePlayerInDraft,
   isAdmin,
+  editablePlayerId,
+  onOpenTelegramAuth,
+  saveError,
+  onClearSaveError,
 }: RosterViewProps) {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | LaneRole>('all');
@@ -44,6 +52,8 @@ export function RosterView({
   const mainRoster = players.filter((p) => !p.isSub);
   const subs = players.filter((p) => p.isSub);
   const activePlayer = players.find((p) => p.id === selectedPlayerId) || null;
+  const canEditActive =
+    isAdmin || Boolean(activePlayer && editablePlayerId && activePlayer.id === editablePlayerId);
 
   const assignedIds = useMemo(() => {
     if (!activePlayer) return new Set<string>();
@@ -64,14 +74,14 @@ export function RosterView({
   }, [search, roleFilter]);
 
   const openPicker = (tier: TierKey) => {
-    if (!isAdmin) return;
+    if (!canEditActive) return;
     setPickerTier(tier);
     setSearch('');
     setRoleFilter(activePlayer && activePlayer.role !== 'sub' ? activePlayer.role : 'all');
   };
 
   const addChampToTier = (champId: string, tier: TierKey) => {
-    if (!isAdmin || !activePlayer) return;
+    if (!canEditActive || !activePlayer) return;
     if (activePlayer.tiers[tier].length >= 24) return;
     const nextTiers = { ...activePlayer.tiers };
     TIER_ORDER.forEach((t) => {
@@ -86,7 +96,7 @@ export function RosterView({
   };
 
   const removeChamp = (champId: string, tier: TierKey) => {
-    if (!isAdmin || !activePlayer) return;
+    if (!canEditActive || !activePlayer) return;
     const nextTiers = {
       ...activePlayer.tiers,
       [tier]: activePlayer.tiers[tier].filter((id) => id !== champId),
@@ -99,7 +109,7 @@ export function RosterView({
   };
 
   const moveChamp = (champId: string, from: TierKey, dir: -1 | 1) => {
-    if (!isAdmin || !activePlayer) return;
+    if (!canEditActive || !activePlayer) return;
     const idx = TIER_ORDER.indexOf(from);
     const to = TIER_ORDER[idx + dir];
     if (!to) return;
@@ -107,7 +117,7 @@ export function RosterView({
   };
 
   const handleDropOnTier = (targetTier: TierKey) => {
-    if (!isAdmin || !dragChamp) return;
+    if (!canEditActive || !dragChamp) return;
     if (dragChamp.fromTier !== targetTier) {
       addChampToTier(dragChamp.id, targetTier);
     }
@@ -167,7 +177,7 @@ export function RosterView({
               </div>
             </div>
 
-            {isAdmin ? (
+            {canEditActive ? (
               <button
                 onClick={() => openPicker('S')}
                 aria-label="Добавить героя"
@@ -176,9 +186,19 @@ export function RosterView({
               >
                 <Plus className="w-5 h-5" />
               </button>
+            ) : !editablePlayerId ? (
+              <button
+                type="button"
+                onClick={onOpenTelegramAuth}
+                title="Авторизуйтесь, чтобы редактировать свой профиль"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/6 hover:bg-white/12 text-xs text-[#C4CCD4] hover:text-white transition-colors shrink-0"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#7A8694]" />
+                <span className="hidden sm:inline">Войти</span>
+              </button>
             ) : (
               <span
-                title="Редактирует только админ"
+                title="Можно редактировать только свой профиль"
                 aria-label="Только просмотр"
                 className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-white/5 text-[#7A8694] shrink-0"
               >
@@ -186,6 +206,21 @@ export function RosterView({
               </span>
             )}
           </div>
+          {saveError && (
+            <div className="px-3.5 py-2 text-xs text-red-200 bg-red-950/60 rounded-lg flex items-center justify-between gap-2">
+              <span>{saveError}</span>
+              {onClearSaveError && (
+                <button
+                  type="button"
+                  onClick={onClearSaveError}
+                  className="text-red-300 hover:text-white"
+                  aria-label="Закрыть ошибку"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Horizontal Tier List S -> D */}
@@ -193,12 +228,12 @@ export function RosterView({
           {TIER_ORDER.map((tier) => {
             const meta = TIER_META[tier];
             const list = activePlayer.tiers[tier];
-            const isDropActive = isAdmin && dropTier === tier;
+            const isDropActive = canEditActive && dropTier === tier;
             return (
               <div
                 key={tier}
                 onDragOver={(e) => {
-                  if (!isAdmin) return;
+                  if (!canEditActive) return;
                   e.preventDefault();
                   setDropTier(tier);
                 }}
@@ -206,7 +241,7 @@ export function RosterView({
                   if (dropTier === tier) setDropTier(null);
                 }}
                 onDrop={(e) => {
-                  if (!isAdmin) return;
+                  if (!canEditActive) return;
                   e.preventDefault();
                   handleDropOnTier(tier);
                 }}
@@ -236,9 +271,9 @@ export function RosterView({
                     return (
                       <div
                         key={champId}
-                        draggable={isAdmin}
+                        draggable={canEditActive}
                         onDragStart={() => {
-                          if (!isAdmin) return;
+                          if (!canEditActive) return;
                           setDragChamp({ id: champId, fromTier: tier });
                         }}
                         onDragEnd={() => {
@@ -246,14 +281,14 @@ export function RosterView({
                           setDropTier(null);
                         }}
                         className={`flex items-center gap-1.5 pl-1.5 ${
-                          isAdmin ? 'pr-1 cursor-grab active:cursor-grabbing' : 'pr-2.5'
+                          canEditActive ? 'pr-1 cursor-grab active:cursor-grabbing' : 'pr-2.5'
                         } py-1 bg-[#161B22] rounded-lg`}
                       >
                         <ChampionBadge champion={champ} size="xs" />
                         <span className="text-[11px] sm:text-xs font-medium text-[#E6EAEF] whitespace-nowrap">
                           {champ.name}
                         </span>
-                        {isAdmin && (
+                        {canEditActive && (
                           <div className="flex items-center">
                             {tier !== 'S' && (
                               <button
@@ -286,7 +321,7 @@ export function RosterView({
                     );
                   })}
 
-                  {isAdmin && (
+                  {canEditActive && (
                     <button
                       onClick={() => openPicker(tier)}
                       aria-label={`Добавить в ${tier}`}
@@ -301,8 +336,8 @@ export function RosterView({
           })}
         </section>
 
-        {/* Bottom-sheet Champion Picker Modal (admin only) */}
-        {isAdmin && pickerTier && (
+        {/* Bottom-sheet Champion Picker Modal */}
+        {canEditActive && pickerTier && (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/75 backdrop-blur-[2px]">
             <div className="w-full max-w-2xl bg-[#12161B] rounded-t-2xl sm:rounded-2xl flex flex-col max-h-[85vh] overflow-hidden">
               <div className="flex items-center justify-between px-4 sm:px-5 py-3 shrink-0">
@@ -408,14 +443,27 @@ export function RosterView({
           </h1>
         </div>
         <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[#7A8694]">
-          {!isAdmin && <Lock className="w-3.5 h-3.5" aria-label="Только просмотр" />}
+          {!isAdmin && !editablePlayerId && (
+            <button
+              type="button"
+              onClick={onOpenTelegramAuth}
+              className="inline-flex items-center gap-1 text-[#9AA5B1] hover:text-white transition-colors font-sans"
+            >
+              <Lock className="w-3.5 h-3.5" aria-label="Только просмотр" />
+            </button>
+          )}
           <span>{mainRoster.length} + {subs.length}</span>
         </div>
       </div>
 
       <section className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
         {mainRoster.map((player) => (
-          <PlayerCard key={player.id} player={player} onOpen={() => onSelectPlayer(player.id)} />
+          <PlayerCard
+            key={player.id}
+            player={player}
+            isMine={Boolean(editablePlayerId && player.id === editablePlayerId)}
+            onOpen={() => onSelectPlayer(player.id)}
+          />
         ))}
       </section>
 
@@ -428,7 +476,12 @@ export function RosterView({
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
           {subs.map((player) => (
-            <PlayerCard key={player.id} player={player} onOpen={() => onSelectPlayer(player.id)} />
+            <PlayerCard
+              key={player.id}
+              player={player}
+              isMine={Boolean(editablePlayerId && player.id === editablePlayerId)}
+              onOpen={() => onSelectPlayer(player.id)}
+            />
           ))}
         </div>
       </section>
@@ -436,13 +489,23 @@ export function RosterView({
   );
 }
 
-function PlayerCard({ player, onOpen }: { player: PlayerProfile; onOpen: () => void }) {
+function PlayerCard({
+  player,
+  isMine,
+  onOpen,
+}: {
+  player: PlayerProfile;
+  isMine: boolean;
+  onOpen: () => void;
+}) {
   const sHeroes = player.tiers.S.map(getChampion).filter(Boolean).slice(0, 3);
 
   return (
     <button
       onClick={onOpen}
-      className="group text-left bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col justify-between gap-4 transition-colors"
+      className={`group text-left bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col justify-between gap-4 transition-colors ${
+        isMine ? 'ring-1 ring-[#22C55E]/40' : ''
+      }`}
     >
       <div className="flex items-start justify-between gap-2">
         <PlayerAvatar
@@ -461,9 +524,16 @@ function PlayerCard({ player, onOpen }: { player: PlayerProfile; onOpen: () => v
         </span>
       </div>
 
-      <h3 className="font-display text-lg sm:text-2xl font-semibold text-white tracking-wide truncate">
-        {player.nickname}
-      </h3>
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <h3 className="font-display text-lg sm:text-2xl font-semibold text-white tracking-wide truncate">
+          {player.nickname}
+        </h3>
+        {isMine && (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#16A34A]/20 text-[#4ADE80] shrink-0">
+            Вы
+          </span>
+        )}
+      </div>
 
       {sHeroes.length > 0 && (
         <div className="pt-1 flex items-center gap-1.5">

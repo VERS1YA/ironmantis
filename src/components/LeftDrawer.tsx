@@ -25,13 +25,14 @@ interface LeftDrawerProps {
   onSignOut: () => void;
   onTelegramAuth: () => void;
   tgLinkedNickname?: string | null;
+  isTeamMember: boolean;
   syncing: boolean;
 }
 
 const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
   { id: 'home', label: 'Главная', Icon: Home },
   { id: 'roster', label: 'Состав', Icon: Users },
-  { id: 'lobbies', label: 'Лобби', Icon: CalendarClock },
+  { id: 'lobbies', label: 'Игры', Icon: CalendarClock },
   { id: 'draft', label: 'Драфт', Icon: Crosshair },
   { id: 'sandbox', label: 'Карта', Icon: Map },
 ];
@@ -46,6 +47,7 @@ export function LeftDrawer({
   onSignOut,
   onTelegramAuth,
   tgLinkedNickname,
+  isTeamMember,
   syncing,
 }: LeftDrawerProps) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -110,7 +112,8 @@ export function LeftDrawer({
 
         {/* Navigation tabs — icon + short label only */}
         <nav className="p-2.5 space-y-1">
-          {NAV_ITEMS.map(({ id, label, Icon }) => {
+          {NAV_ITEMS.filter((item) => item.id !== 'lobbies' || isTeamMember).map(
+            ({ id, label, Icon }) => {
             const active = activeTab === id;
             return (
               <button

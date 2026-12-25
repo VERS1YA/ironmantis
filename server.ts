@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { DEFAULT_PLAYERS } from './src/data/defaults.ts';
+import { renderTierListPng } from './tierListImage.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -259,10 +261,26 @@ interface TrackedLobby {
   updatedAt: string;
 }
 
+interface StoredPlayerTiers {
+  S: string[];
+  A: string[];
+  B: string[];
+  C: string[];
+  D: string[];
+  updatedAt: string;
+}
+
+interface StoredTgSession {
+  tgUserKey: string;
+  updatedAt: string;
+}
+
 interface SyncStore {
   lastUpdateId: number;
   playerLinks: Record<string, PlayerLink>;
   lobbies: Record<string, TrackedLobby>;
+  playerTiers: Record<string, StoredPlayerTiers>;
+  tgSessions: Record<string, StoredTgSession>;
 }
 
 const DATA_DIR = process.env.DATA_DIR
@@ -270,9 +288,30 @@ const DATA_DIR = process.env.DATA_DIR
   : path.resolve(__dirname, '.data');
 const SYNC_FILE = path.join(DATA_DIR, 'telegram-sync.json');
 const REDIS_SYNC_KEY = 'iron-mantis:telegram-sync:v1';
+const CHAMP_ID_RE = /^[a-z0-9_-]{1,40}$/;
+const SESSION_HASH_RE = /^[a-f0-9]{64}$/;
+const MAX_TG_SESSIONS = 100;
 
 function createEmptyStore(): SyncStore {
-  return { lastUpdateId: 0, playerLinks: {}, lobbies: {} };
+  return { lastUpdateId: 0, playerLinks: {}, lobbies: {}, playerTiers: {}, tgSessions: {} };
+}
+
+function hashSessionToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+function sanitizeTierList(raw: unknown, seen: Set<string>): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (out.length >= 24) break;
+    if (typeof item !== 'string') continue;
+    const id = item.trim().toLowerCase();
+    if (!CHAMP_ID_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
 }
 
 function getUpstashConfig(): { url: string; token: string } | null {
@@ -360,6 +399,36 @@ function parseSyncStore(raw: string): SyncStore {
       }
     }
 
+    const playerTiers: Record<string, StoredPlayerTiers> = {};
+    if (parsed.playerTiers && typeof parsed.playerTiers === 'object') {
+      for (const [pid, val] of Object.entries(parsed.playerTiers)) {
+        if (!KNOWN_ROSTER.some((p) => p.id === pid) || !val || typeof val !== 'object') continue;
+        const t = val as Partial<StoredPlayerTiers>;
+        const seen = new Set<string>();
+        playerTiers[pid] = {
+          S: sanitizeTierList(t.S, seen),
+          A: sanitizeTierList(t.A, seen),
+          B: sanitizeTierList(t.B, seen),
+          C: sanitizeTierList(t.C, seen),
+          D: sanitizeTierList(t.D, seen),
+          updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date().toISOString(),
+        };
+      }
+    }
+
+    const tgSessions: Record<string, StoredTgSession> = {};
+    if (parsed.tgSessions && typeof parsed.tgSessions === 'object') {
+      for (const [hash, val] of Object.entries(parsed.tgSessions)) {
+        if (!SESSION_HASH_RE.test(hash) || !val || typeof val !== 'object') continue;
+        const s = val as Partial<StoredTgSession>;
+        if (typeof s.tgUserKey !== 'string' || !TG_USER_KEY_RE.test(s.tgUserKey)) continue;
+        tgSessions[hash] = {
+          tgUserKey: s.tgUserKey,
+          updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString(),
+        };
+      }
+    }
+
     return {
       lastUpdateId:
         typeof parsed.lastUpdateId === 'number' && Number.isFinite(parsed.lastUpdateId)
@@ -367,6 +436,8 @@ function parseSyncStore(raw: string): SyncStore {
           : 0,
       playerLinks,
       lobbies,
+      playerTiers,
+      tgSessions,
     };
   } catch {
     return createEmptyStore();
@@ -410,6 +481,13 @@ async function hydrateSyncStoreFromRedis(): Promise<void> {
       syncStore.lastUpdateId = Math.max(syncStore.lastUpdateId, remote.lastUpdateId);
       syncStore.playerLinks = { ...remote.playerLinks, ...syncStore.playerLinks };
       syncStore.lobbies = { ...remote.lobbies, ...syncStore.lobbies };
+      for (const [pid, remoteTiers] of Object.entries(remote.playerTiers)) {
+        const local = syncStore.playerTiers[pid];
+        if (!local || new Date(remoteTiers.updatedAt).getTime() >= new Date(local.updatedAt).getTime()) {
+          syncStore.playerTiers[pid] = remoteTiers;
+        }
+      }
+      syncStore.tgSessions = { ...remote.tgSessions, ...syncStore.tgSessions };
       pruneStore();
       writeLocalSyncFile();
     }
@@ -453,15 +531,27 @@ function prunePendingCodes(): void {
 
 function pruneStore(): void {
   const keys = Object.keys(syncStore.lobbies);
-  if (keys.length <= MAX_TRACKED_LOBBIES) return;
-  keys.sort((a, b) => {
-    const ta = new Date(syncStore.lobbies[a].updatedAt).getTime() || 0;
-    const tb = new Date(syncStore.lobbies[b].updatedAt).getTime() || 0;
-    return ta - tb;
-  });
-  const toDrop = keys.slice(0, keys.length - MAX_TRACKED_LOBBIES);
-  for (const k of toDrop) {
-    delete syncStore.lobbies[k];
+  if (keys.length > MAX_TRACKED_LOBBIES) {
+    keys.sort((a, b) => {
+      const ta = new Date(syncStore.lobbies[a].updatedAt).getTime() || 0;
+      const tb = new Date(syncStore.lobbies[b].updatedAt).getTime() || 0;
+      return ta - tb;
+    });
+    const toDrop = keys.slice(0, keys.length - MAX_TRACKED_LOBBIES);
+    for (const k of toDrop) {
+      delete syncStore.lobbies[k];
+    }
+  }
+  const sessKeys = Object.keys(syncStore.tgSessions);
+  if (sessKeys.length > MAX_TG_SESSIONS) {
+    sessKeys.sort((a, b) => {
+      const ta = new Date(syncStore.tgSessions[a].updatedAt).getTime() || 0;
+      const tb = new Date(syncStore.tgSessions[b].updatedAt).getTime() || 0;
+      return ta - tb;
+    });
+    for (const k of sessKeys.slice(0, sessKeys.length - MAX_TG_SESSIONS)) {
+      delete syncStore.tgSessions[k];
+    }
   }
 }
 
@@ -1047,6 +1137,41 @@ async function telegramApiCall(
   }
 }
 
+async function sendTelegramPhoto(
+  token: string,
+  chatId: number | string,
+  pngBuffer: Buffer,
+  captionHtml: string,
+  filename = 'tierlist.png'
+): Promise<{ ok: boolean; status: number; description?: string }> {
+  try {
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('caption', captionHtml);
+    form.append('parse_mode', 'HTML');
+    form.append(
+      'photo',
+      new Blob([new Uint8Array(pngBuffer)], { type: 'image/png' }),
+      filename
+    );
+    const resp = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+    } | null;
+    if (!resp.ok || !body?.ok) {
+      return { ok: false, status: resp.status, description: body?.description || '' };
+    }
+    return { ok: true, status: resp.status };
+  } catch {
+    return { ok: false, status: 0, description: 'network_error' };
+  }
+}
+
 async function isMemberOfTeamChat(
   token: string,
   teamChatId: string,
@@ -1156,7 +1281,7 @@ async function handleTelegramUpdate(
       if (!pending || pending.expiresAt <= Date.now()) {
         await telegramApiCall(token, 'sendMessage', {
           chat_id: msgChatId,
-          text: '⚠️ Ссылка для привязки устарела или уже использована. Откройте раздел «Лобби» на сайте и сгенерируйте новую.',
+          text: '⚠️ Ссылка для привязки устарела или уже использована. Откройте раздел «Игры» на сайте и сгенерируйте новую.',
         });
         return;
       }
@@ -1233,6 +1358,11 @@ async function handleTelegramUpdate(
           role: existing.role,
           tgName: existing.tgName || tgName,
         };
+        syncStore.tgSessions[hashSessionToken(sess.token)] = {
+          tgUserKey: userKey,
+          updatedAt: new Date().toISOString(),
+        };
+        schedulePersist();
       } else {
         sess.status = 'awaiting_role';
       }
@@ -1241,16 +1371,81 @@ async function handleTelegramUpdate(
       return;
     }
 
-    // Handle /start, /auth, /me
+    // Handle /start, /auth, /me, /my profile
     const isStartOrAuth = /^\/(?:start|auth)(?:@\w+)?(?:\s+auth)?$/i.test(text);
     const isMe = /^\/me(?:@\w+)?$/i.test(text);
+    const isMyProfile = /^\/(?:my(?:\s+profile|profile|_profile)?|profile)(?:@\w+)?(?:\s+profile)?$/i.test(
+      text
+    );
+
+    if (isMyProfile && (isPrivate || isTeamGroup)) {
+      const link = syncStore.playerLinks[userKey];
+      if (!link) {
+        const res = await telegramApiCall(token, 'sendMessage', {
+          chat_id: msgChatId,
+          text: '⚠️ Вы ещё не привязали профиль. Напишите /auth, выберите свою роль, а затем используйте /my profile.',
+        });
+        const sent = res.result as { message_id?: unknown } | undefined;
+        if (!isPrivate && res.ok && typeof sent?.message_id === 'number') {
+          scheduleAutoDelete(token, msgChatId, sent.message_id, 5000);
+        }
+        return;
+      }
+
+      const defaultPlayer = DEFAULT_PLAYERS.find((p) => p.id === link.playerId);
+      const overrideTiers = syncStore.playerTiers[link.playerId];
+      const tiers = overrideTiers
+        ? {
+            S: overrideTiers.S,
+            A: overrideTiers.A,
+            B: overrideTiers.B,
+            C: overrideTiers.C,
+            D: overrideTiers.D,
+          }
+        : defaultPlayer?.tiers || { S: [], A: [], B: [], C: [], D: [] };
+
+      await telegramApiCall(token, 'sendChatAction', {
+        chat_id: msgChatId,
+        action: 'upload_photo',
+      });
+
+      try {
+        const pngBuffer = await renderTierListPng({
+          playerId: link.playerId,
+          nickname: defaultPlayer?.nickname || link.nickname,
+          role: defaultPlayer?.role || link.role,
+          isSub: defaultPlayer?.isSub,
+          tiers,
+          updatedAt: overrideTiers?.updatedAt || defaultPlayer?.updatedAt,
+        });
+        const label = formatAuthProfileLabel(link);
+        const caption = `🎮 <b>${escapeHtml(label)}</b> · Текущий тирлист`;
+        const photoRes = await sendTelegramPhoto(
+          token,
+          msgChatId,
+          pngBuffer,
+          caption,
+          `${link.playerId}-tierlist.png`
+        );
+        if (!photoRes.ok) {
+          console.error('Failed to send tierlist photo:', photoRes.status, photoRes.description);
+        }
+      } catch (err) {
+        console.error('Tierlist render error:', err);
+        await telegramApiCall(token, 'sendMessage', {
+          chat_id: msgChatId,
+          text: '⚠️ Не удалось сформировать картинку тирлиста. Попробуйте ещё раз чуть позже.',
+        });
+      }
+      return;
+    }
 
     if (isMe && (isPrivate || isTeamGroup)) {
       const link = syncStore.playerLinks[userKey];
       await telegramApiCall(token, 'sendMessage', {
         chat_id: msgChatId,
         text: link
-          ? `👤 Вы авторизованы как <b>${escapeHtml(link.nickname)}</b> (${ROLE_LABELS[link.role]}).`
+          ? `👤 Вы авторизованы как <b>${escapeHtml(link.nickname)}</b> (${ROLE_LABELS[link.role]}).\nОтправьте /my profile, чтобы получить картинку тирлиста.`
           : '⚠️ Вы ещё не привязали профиль. Напишите /auth или нажмите кнопку «Авторизоваться» под сообщением о матче.',
         parse_mode: 'HTML',
         ...(isPrivate ? { reply_markup: buildAuthPickerKeyboard() } : {}),
@@ -1349,6 +1544,10 @@ async function handleTelegramUpdate(
             nickname: player.nickname,
             role: player.role,
             tgName,
+          };
+          syncStore.tgSessions[hashSessionToken(sess.token)] = {
+            tgUserKey: userKey,
+            updatedAt: new Date().toISOString(),
           };
           if (sess.siteUid) boundSiteUid = sess.siteUid;
         }
@@ -1609,6 +1808,7 @@ async function runTelegramPollingLoop() {
     'setMyCommands',
     {
       commands: [
+        { command: 'myprofile', description: 'Мой тирлист одной картинкой' },
         { command: 'auth', description: 'Выбрать свой профиль и роль' },
         { command: 'me', description: 'Мой привязанный профиль' },
         { command: 'start', description: 'Авторизация в Iron Mantis' },
@@ -1804,6 +2004,105 @@ async function createServer() {
       return;
     }
     res.json({ ok: true, status: sess.status });
+  });
+
+  app.post('/api/telegram/logout', (req, res) => {
+    const raw =
+      typeof req.headers['x-telegram-session'] === 'string'
+        ? req.headers['x-telegram-session'].trim().toLowerCase()
+        : '';
+    if (/^[a-f0-9]{24}$/.test(raw)) {
+      const hash = hashSessionToken(raw);
+      if (syncStore.tgSessions[hash]) {
+        delete syncStore.tgSessions[hash];
+        schedulePersist();
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/players/tiers', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ tiers: syncStore.playerTiers });
+  });
+
+  // Only the verified admin OR the player linked to this profile (via Google or Telegram session) can update its tier list
+  app.post('/api/players/:playerId/tiers', async (req, res) => {
+    const playerId = typeof req.params.playerId === 'string' ? req.params.playerId.trim() : '';
+    if (!KNOWN_ROSTER.some((p) => p.id === playerId)) {
+      res.status(404).json({ ok: false, message: 'Профиль игрока не найден' });
+      return;
+    }
+
+    let authorized = false;
+    let authenticated = false;
+
+    const tgRaw =
+      typeof req.headers['x-telegram-session'] === 'string'
+        ? req.headers['x-telegram-session'].trim().toLowerCase()
+        : '';
+    if (/^[a-f0-9]{24}$/.test(tgRaw)) {
+      const sess = syncStore.tgSessions[hashSessionToken(tgRaw)];
+      if (sess) {
+        authenticated = true;
+        const link = syncStore.playerLinks[sess.tgUserKey];
+        if (link && link.playerId === playerId) {
+          authorized = true;
+        }
+      }
+    }
+
+    if (!authorized && req.headers.authorization) {
+      const user = await verifyFirebaseIdToken(req.headers.authorization);
+      if (user) {
+        authenticated = true;
+        if (user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+          authorized = true;
+        } else {
+          const linked = Object.values(syncStore.playerLinks).find(
+            (l) => l.siteUid && l.siteUid === user.uid && l.playerId === playerId
+          );
+          if (linked) {
+            authorized = true;
+          }
+        }
+      }
+    }
+
+    if (!authenticated) {
+      res.status(401).json({ ok: false, message: 'Авторизуйтесь, чтобы редактировать свой тирлист' });
+      return;
+    }
+    if (!authorized) {
+      res.status(403).json({ ok: false, message: 'Можно редактировать только свой профиль' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+    const tiersRaw =
+      body?.tiers && typeof body.tiers === 'object'
+        ? (body.tiers as Record<string, unknown>)
+        : null;
+    if (!tiersRaw) {
+      res.status(400).json({ ok: false, message: 'Некорректные данные тирлиста' });
+      return;
+    }
+
+    const seen = new Set<string>();
+    const next: StoredPlayerTiers = {
+      S: sanitizeTierList(tiersRaw.S, seen),
+      A: sanitizeTierList(tiersRaw.A, seen),
+      B: sanitizeTierList(tiersRaw.B, seen),
+      C: sanitizeTierList(tiersRaw.C, seen),
+      D: sanitizeTierList(tiersRaw.D, seen),
+      updatedAt: new Date().toISOString(),
+    };
+
+    syncStore.playerTiers[playerId] = next;
+    schedulePersist();
+
+    res.json({ ok: true, playerId, tiers: next });
   });
 
   // Any verified signed-in user can generate a 1-time deep link code to bind their Telegram account

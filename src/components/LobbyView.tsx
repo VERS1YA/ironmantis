@@ -331,13 +331,13 @@ export function LobbyView({
         showTgResult(
           res,
           isNewModal
-            ? 'Лобби создано и отправлено в Telegram с кнопками ролей'
-            : 'Лобби обновлено в Telegram'
+            ? 'Игра создана и отправлена в Telegram с кнопками ролей'
+            : 'Игра обновлена в Telegram'
         );
       } else {
         setToast({
           kind: 'ok',
-          text: isNewModal ? 'Лобби сохранено' : 'Изменения сохранены',
+          text: isNewModal ? 'Игра сохранена' : 'Изменения сохранены',
         });
       }
     } finally {
@@ -353,9 +353,9 @@ export function LobbyView({
       const res = await onDeleteLobby(id, notifyOnDelete);
       setDeletingLobby(null);
       if (notifyOnDelete) {
-        showTgResult(res, 'Лобби удалено, уведомление об отмене отправлено в Telegram');
+        showTgResult(res, 'Игра удалена, уведомление об отмене отправлено в Telegram');
       } else {
-        setToast({ kind: 'ok', text: 'Лобби удалено' });
+        setToast({ kind: 'ok', text: 'Игра удалена' });
       }
     } finally {
       setBusyId(null);
@@ -438,7 +438,7 @@ export function LobbyView({
         <div className="flex items-center gap-2.5 min-w-0">
           <CalendarClock className="w-5 h-5 text-[#22C55E] shrink-0" />
           <h1 className="font-display text-xl sm:text-2xl font-bold tracking-wide text-white">
-            Лобби
+            Игры
           </h1>
           <span className="text-xs font-mono text-[#7A8694] tabular-nums">
             {lobbies.length}
@@ -607,8 +607,8 @@ export function LobbyView({
           </div>
           <div className="font-display text-lg font-semibold text-white">
             {filter === 'upcoming' && lobbies.length > 0
-              ? 'Нет активных лобби'
-              : 'Лобби пока нет'}
+              ? 'Нет активных игр'
+              : 'Игр пока нет'}
           </div>
           <p className="text-xs text-[#83909E] max-w-xs mx-auto">
             {isAdmin
@@ -621,7 +621,7 @@ export function LobbyView({
               className="mt-2 inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-xl transition-colors"
             >
               <Plus className="w-4 h-4" />
-              Создать лобби
+              Создать игру
             </button>
           )}
         </div>
@@ -725,7 +725,7 @@ export function LobbyView({
                         <button
                           onClick={() => openEditModal(lobby)}
                           title="Изменить"
-                          aria-label="Изменить лобби"
+                          aria-label="Изменить игру"
                           className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#9AA5B1] hover:text-white hover:bg-white/8 transition-colors"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
@@ -736,7 +736,7 @@ export function LobbyView({
                             setDeletingLobby(lobby);
                           }}
                           title="Удалить"
-                          aria-label="Удалить лобби"
+                          aria-label="Удалить игру"
                           className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#9AA5B1] hover:text-red-400 hover:bg-red-500/12 transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1072,7 +1072,7 @@ export function LobbyView({
               <div className="inline-flex items-center gap-2">
                 <CalendarClock className="w-4 h-4 text-[#22C55E]" />
                 <h3 className="font-display text-lg font-semibold text-white tracking-wide">
-                  {isNewModal ? 'Новое лобби' : 'Редактировать лобби'}
+                  {isNewModal ? 'Новая игра' : 'Редактировать игру'}
                 </h3>
               </div>
               <button
@@ -1325,7 +1325,7 @@ export function LobbyView({
           <div className="w-full max-w-sm bg-[#12161B] rounded-2xl p-5 space-y-4">
             <div className="space-y-1">
               <h3 className="font-display text-lg font-semibold text-white">
-                Удалить лобби?
+                Удалить игру?
               </h3>
               <p className="text-xs text-[#9AA5B1]">
                 «{deletingLobby.title}» будет удалено из расписания.

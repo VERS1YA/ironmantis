@@ -27,7 +27,7 @@ interface TelegramAuthModalProps {
   tgConfigured: boolean;
   onSignInGoogle: () => void;
   onRefreshReactions: () => Promise<void>;
-  onTelegramSessionLinked: (profile: TelegramPlayerLink) => void;
+  onTelegramSessionLinked: (profile: TelegramPlayerLink, sessionToken?: string) => void;
   onClearTelegramSession: () => void;
 }
 
@@ -118,7 +118,7 @@ export function TelegramAuthModal({
         setLoginStatus('linked');
         setJustLinkedProfile(res.profile);
         setChangingRole(false);
-        onTelegramSessionLinked(res.profile);
+        onTelegramSessionLinked(res.profile, token);
         void onRefreshReactions();
       } else if (res.status === 'awaiting_role') {
         setLoginStatus('awaiting_role');

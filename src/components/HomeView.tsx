@@ -32,6 +32,7 @@ interface HomeViewProps {
   draftsCount: number;
   onNavigate: (tab: NavTab) => void;
   onOpenPlayer: (id: string) => void;
+  showGames?: boolean;
 }
 
 const CATEGORY_OPTIONS: { id: EventCategory; label: string; Icon: typeof Trophy }[] = [
@@ -79,6 +80,7 @@ export function HomeView({
   draftsCount,
   onNavigate,
   onOpenPlayer,
+  showGames = false,
 }: HomeViewProps) {
   const [now, setNow] = useState(Date.now());
   const [heroImgError, setHeroImgError] = useState(false);
@@ -303,7 +305,11 @@ export function HomeView({
       </section>
 
       {/* Quick Icon Tiles */}
-      <section className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4">
+      <section
+        className={`grid gap-2.5 sm:gap-4 ${
+          showGames ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+        }`}
+      >
         <button
           onClick={() => onNavigate('roster')}
           className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
@@ -315,16 +321,18 @@ export function HomeView({
           </div>
         </button>
 
-        <button
-          onClick={() => onNavigate('lobbies')}
-          className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
-        >
-          <CalendarClock className="w-5 h-5 text-[#22C55E] shrink-0" />
-          <div className="text-center sm:text-left">
-            <div className="text-xs sm:text-sm font-semibold text-white">Лобби</div>
-            <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">{lobbiesCount}</div>
-          </div>
-        </button>
+        {showGames && (
+          <button
+            onClick={() => onNavigate('lobbies')}
+            className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
+          >
+            <CalendarClock className="w-5 h-5 text-[#22C55E] shrink-0" />
+            <div className="text-center sm:text-left">
+              <div className="text-xs sm:text-sm font-semibold text-white">Игры</div>
+              <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">{lobbiesCount}</div>
+            </div>
+          </button>
+        )}
 
         <button
           onClick={() => onNavigate('draft')}
