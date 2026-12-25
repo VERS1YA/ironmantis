@@ -249,17 +249,31 @@ interface SyncStore {
   lobbies: Record<string, TrackedLobby>;
 }
 
-const DATA_DIR = path.resolve(__dirname, '.data');
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(__dirname, '.data');
 const SYNC_FILE = path.join(DATA_DIR, 'telegram-sync.json');
+const REDIS_SYNC_KEY = 'iron-mantis:telegram-sync:v1';
 
 function createEmptyStore(): SyncStore {
   return { lastUpdateId: 0, playerLinks: {}, lobbies: {} };
 }
 
-function loadSyncStore(): SyncStore {
+function getUpstashConfig(): { url: string; token: string } | null {
+  const rawUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+  const token = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  if (!rawUrl || !token) return null;
   try {
-    if (!fs.existsSync(SYNC_FILE)) return createEmptyStore();
-    const raw = fs.readFileSync(SYNC_FILE, 'utf8');
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    return { url: parsed.origin + parsed.pathname.replace(/\/+$/, ''), token };
+  } catch {
+    return null;
+  }
+}
+
+function parseSyncStore(raw: string): SyncStore {
+  try {
     const parsed = JSON.parse(raw) as Partial<SyncStore>;
     if (!parsed || typeof parsed !== 'object') return createEmptyStore();
 
@@ -346,6 +360,46 @@ function loadSyncStore(): SyncStore {
 const syncStore: SyncStore = loadSyncStore();
 const pendingAuthCodes = new Map<string, PendingAuthCode>();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let redisWriteInFlight = false;
+let redisWriteDirty = false;
+let redisHydrated = false;
+
+function loadSyncStore(): SyncStore {
+  try {
+    if (!fs.existsSync(SYNC_FILE)) return createEmptyStore();
+    return parseSyncStore(fs.readFileSync(SYNC_FILE, 'utf8'));
+  } catch {
+    return createEmptyStore();
+  }
+}
+
+async function hydrateSyncStoreFromRedis(): Promise<void> {
+  const cfg = getUpstashConfig();
+  if (!cfg) return;
+  try {
+    const resp = await fetch(`${cfg.url}/get/${encodeURIComponent(REDIS_SYNC_KEY)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${cfg.token}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) {
+      console.error('Upstash Redis read failed with status:', resp.status);
+      return;
+    }
+    const body = (await resp.json()) as { result?: unknown };
+    if (typeof body.result === 'string' && body.result.length > 0) {
+      const remote = parseSyncStore(body.result);
+      syncStore.lastUpdateId = Math.max(syncStore.lastUpdateId, remote.lastUpdateId);
+      syncStore.playerLinks = { ...remote.playerLinks, ...syncStore.playerLinks };
+      syncStore.lobbies = { ...remote.lobbies, ...syncStore.lobbies };
+      pruneStore();
+      writeLocalSyncFile();
+    }
+    redisHydrated = true;
+  } catch {
+    console.error('Failed to hydrate Telegram sync state from Upstash Redis');
+  }
+}
 
 function prunePendingCodes(): void {
   const now = Date.now();
@@ -377,19 +431,58 @@ function pruneStore(): void {
   }
 }
 
+function writeLocalSyncFile(): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = `${SYNC_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(syncStore), 'utf8');
+    fs.renameSync(tmpFile, SYNC_FILE);
+  } catch {
+    console.error('Failed to persist Telegram sync state locally');
+  }
+}
+
+async function flushSyncStoreToRedis(): Promise<void> {
+  const cfg = getUpstashConfig();
+  if (!cfg) return;
+  if (redisWriteInFlight) {
+    redisWriteDirty = true;
+    return;
+  }
+  redisWriteInFlight = true;
+  try {
+    do {
+      redisWriteDirty = false;
+      pruneStore();
+      const resp = await fetch(cfg.url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(['SET', REDIS_SYNC_KEY, JSON.stringify(syncStore)]),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!resp.ok) {
+        console.error('Upstash Redis write failed with status:', resp.status);
+        break;
+      }
+      redisHydrated = true;
+    } while (redisWriteDirty);
+  } catch {
+    console.error('Failed to persist Telegram sync state to Upstash Redis');
+  } finally {
+    redisWriteInFlight = false;
+  }
+}
+
 function schedulePersist(): void {
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    try {
-      pruneStore();
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      const tmpFile = `${SYNC_FILE}.tmp`;
-      fs.writeFileSync(tmpFile, JSON.stringify(syncStore), 'utf8');
-      fs.renameSync(tmpFile, SYNC_FILE);
-    } catch {
-      console.error('Failed to persist Telegram sync state');
-    }
+    pruneStore();
+    writeLocalSyncFile();
+    void flushSyncStoreToRedis();
   }, 250);
 }
 
@@ -1495,11 +1588,20 @@ async function createServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
 
+  await hydrateSyncStoreFromRedis();
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
   app.get('/api/telegram/status', (_req, res) => {
     const { configured } = getTelegramCredentials();
+    const hasRedis = Boolean(getUpstashConfig());
     res.json({
       configured,
       syncActive: configured && syncLoopActive,
+      storageMode: hasRedis ? 'redis' : 'file',
+      ...(hasRedis ? { redisReady: redisHydrated } : {}),
       ...(cachedBotUsername ? { botUsername: cachedBotUsername } : {}),
       trackedLobbiesCount: Object.keys(syncStore.lobbies).length,
     });
@@ -1851,7 +1953,15 @@ async function createServer() {
   const shutdown = () => {
     syncLoopStopped = true;
     if (currentPollAbort) currentPollAbort.abort();
-    server.close(() => process.exit(0));
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    pruneStore();
+    writeLocalSyncFile();
+    void flushSyncStoreToRedis().finally(() => {
+      server.close(() => process.exit(0));
+    });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
