@@ -1,0 +1,734 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  CalendarClock,
+  ChevronRight,
+  Crosshair,
+  Home,
+  LogIn,
+  Map,
+  Menu,
+  UserCircle2,
+  Users,
+} from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LeftDrawer } from './components/LeftDrawer';
+import { TelegramAuthModal } from './components/TelegramAuthModal';
+import { HomeView } from './components/HomeView';
+import { RosterView } from './components/RosterView';
+import { LobbyView } from './components/LobbyView';
+import { DraftView, type ActiveDraftState } from './components/DraftView';
+import { SandboxView } from './components/SandboxView';
+import { DEFAULT_DRAFTS, DEFAULT_LINEUP_IDS } from './data/defaults';
+import {
+  auth,
+  isAdminUser,
+  signInWithGoogle,
+  signOutUser,
+  testFirestoreConnection,
+} from './lib/firebase';
+import {
+  deleteDraftFromCloud,
+  deleteSharedLobbyFromCloud,
+  deleteTacticFromCloud,
+  fetchSharedEvent,
+  fetchSharedLobbies,
+  fetchSharedPlayers,
+  fetchUserWorkspace,
+  localStore,
+  saveDraftToCloud,
+  saveLobbyRsvpToCloud,
+  saveSharedEventToCloud,
+  saveSharedLobbyToCloud,
+  saveSharedPlayerToCloud,
+  saveTacticToCloud,
+} from './lib/storage';
+import {
+  fetchTelegramReactions,
+  fetchTelegramStatus,
+  linkTelegramUserToPlayer,
+  sendTelegramNotification,
+  type TelegramNotifyResult,
+} from './lib/telegram';
+import type {
+  DraftPreset,
+  EventInfo,
+  LobbyRole,
+  LobbyRsvp,
+  MatchLobby,
+  NavTab,
+  PlayerProfile,
+  TacticSetup,
+  TelegramPlayerLink,
+  TelegramReactionsMap,
+} from './types';
+
+const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
+  { id: 'home', label: 'Главная', Icon: Home },
+  { id: 'roster', label: 'Состав', Icon: Users },
+  { id: 'lobbies', label: 'Лобби', Icon: CalendarClock },
+  { id: 'draft', label: 'Драфт', Icon: Crosshair },
+  { id: 'sandbox', label: 'Карта', Icon: Map },
+];
+
+function createInitialActiveDraft(drafts: DraftPreset[]): ActiveDraftState {
+  const first = drafts[0] || DEFAULT_DRAFTS[0];
+  if (first) {
+    return {
+      id: first.id,
+      name: first.name,
+      note: first.note,
+      ourSide: first.ourSide,
+      blueBans: [...first.blueBans],
+      redBans: [...first.redBans],
+      bluePicks: [...first.bluePicks],
+      redPicks: [...first.redPicks],
+      ourLineup: [...first.ourLineup],
+    };
+  }
+  return {
+    name: '',
+    note: '',
+    ourSide: 'blue',
+    blueBans: ['', '', '', '', ''],
+    redBans: ['', '', '', '', ''],
+    bluePicks: ['', '', '', '', ''],
+    redPicks: ['', '', '', '', ''],
+    ourLineup: [...DEFAULT_LINEUP_IDS],
+  };
+}
+
+function AppShell() {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+
+  const [event, setEvent] = useState<EventInfo>(() => localStore.getEvent());
+  const [players, setPlayers] = useState<PlayerProfile[]>(() => localStore.getPlayers());
+  const [lobbies, setLobbies] = useState<MatchLobby[]>(() => localStore.getLobbies());
+  const [drafts, setDrafts] = useState<DraftPreset[]>(() => localStore.getDrafts());
+  const [tactics, setTactics] = useState<TacticSetup[]>(() => localStore.getTactics());
+  const [tgConfigured, setTgConfigured] = useState(false);
+  const [tgBotUsername, setTgBotUsername] = useState<string | undefined>(undefined);
+  const [tgAuthModalOpen, setTgAuthModalOpen] = useState(false);
+  const [tgReactions, setTgReactions] = useState<TelegramReactionsMap>({});
+  const [tgPlayerLinks, setTgPlayerLinks] = useState<Record<string, TelegramPlayerLink>>({});
+
+  const [activeDraft, setActiveDraft] = useState<ActiveDraftState>(() =>
+    createInitialActiveDraft(localStore.getDrafts())
+  );
+  const [sandboxDraftToLoad, setSandboxDraftToLoad] = useState<ActiveDraftState | null>(null);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const isAdmin = isAdminUser(user);
+
+  const myTelegramLink = useMemo(() => {
+    if (!user) return null;
+    return (
+      Object.values(tgPlayerLinks).find((link) => link.siteUid && link.siteUid === user.uid) ||
+      null
+    );
+  }, [tgPlayerLinks, user]);
+
+  const refreshTelegramReactions = useCallback(async () => {
+    const data = await fetchTelegramReactions();
+    setTgReactions(data.lobbies);
+    setTgPlayerLinks(data.playerLinks);
+  }, []);
+
+  // Test connection + fetch public shared roster, event, lobbies & Telegram status on boot
+  useEffect(() => {
+    testFirestoreConnection();
+    fetchTelegramStatus().then((status) => {
+      setTgConfigured(status.configured);
+      setTgBotUsername(status.botUsername);
+    });
+    fetchTelegramReactions().then((data) => {
+      setTgReactions(data.lobbies);
+      setTgPlayerLinks(data.playerLinks);
+    });
+    fetchSharedPlayers().then((shared) => {
+      if (shared && shared.length > 0) {
+        setPlayers(shared);
+        localStore.setPlayers(shared);
+      }
+    });
+    fetchSharedEvent().then((sharedEvent) => {
+      if (sharedEvent) {
+        setEvent(sharedEvent);
+        localStore.setEvent(sharedEvent);
+      }
+    });
+    fetchSharedLobbies().then((sharedLobbies) => {
+      if (sharedLobbies.length > 0) {
+        setLobbies(sharedLobbies);
+        localStore.setLobbies(sharedLobbies);
+      }
+    });
+  }, []);
+
+  // Poll Telegram reactions while the Lobbies tab is visible
+  useEffect(() => {
+    if (activeTab !== 'lobbies' || !tgConfigured) return;
+    refreshTelegramReactions();
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshTelegramReactions();
+      }
+    }, 4000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshTelegramReactions();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [activeTab, tgConfigured, refreshTelegramReactions]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      if (!nextUser) return;
+
+      setSyncing(true);
+      try {
+        // Load official shared roster
+        const sharedPlayers = await fetchSharedPlayers();
+        if (sharedPlayers && sharedPlayers.length > 0) {
+          setPlayers(sharedPlayers);
+          localStore.setPlayers(sharedPlayers);
+        } else if (isAdminUser(nextUser)) {
+          // Only verified admin can seed the shared /players collection
+          const currentPlayers = localStore.getPlayers();
+          await Promise.all(
+            currentPlayers.map((p) => saveSharedPlayerToCloud(nextUser.uid, p))
+          );
+        }
+
+        // Load official shared upcoming event
+        const sharedEvent = await fetchSharedEvent();
+        if (sharedEvent) {
+          setEvent(sharedEvent);
+          localStore.setEvent(sharedEvent);
+        } else if (isAdminUser(nextUser)) {
+          await saveSharedEventToCloud(nextUser.uid, localStore.getEvent());
+        }
+
+        const sharedLobbies = await fetchSharedLobbies();
+        if (sharedLobbies.length > 0) {
+          setLobbies(sharedLobbies);
+          localStore.setLobbies(sharedLobbies);
+        }
+
+        const cloud = await fetchUserWorkspace(nextUser.uid);
+
+        if (cloud.drafts && cloud.drafts.length > 0) {
+          setDrafts(cloud.drafts);
+          localStore.setDrafts(cloud.drafts);
+        } else if (nextUser.emailVerified) {
+          const currentDrafts = localStore.getDrafts();
+          await Promise.all(currentDrafts.map((d) => saveDraftToCloud(nextUser.uid, d, true)));
+        }
+
+        if (cloud.tactics && cloud.tactics.length > 0) {
+          setTactics(cloud.tactics);
+          localStore.setTactics(cloud.tactics);
+        }
+      } catch (err) {
+        console.error('Failed to sync Iron Mantis workspace:', err);
+      } finally {
+        setSyncing(false);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        setAuthError('Браузер заблокировал окно входа. Разрешите всплывающие окна.');
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Нет соединения с сервером входа. Проверьте интернет.');
+      } else {
+        setAuthError('Не удалось выполнить вход. Попробуйте ещё раз.');
+      }
+      console.error(err);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutUser();
+  };
+
+  const handleSaveEvent = useCallback(
+    (next: EventInfo) => {
+      if (!isAdminUser(user)) return;
+      setEvent(next);
+      localStore.setEvent(next);
+      if (user) {
+        saveSharedEventToCloud(user.uid, next).catch((e) => console.error(e));
+      }
+    },
+    [user]
+  );
+
+  const handleUpdatePlayer = useCallback(
+    (updated: PlayerProfile) => {
+      if (!isAdminUser(user)) return;
+      setPlayers((prev) => {
+        const next = prev.map((p) => (p.id === updated.id ? updated : p));
+        localStore.setPlayers(next);
+        return next;
+      });
+      if (user) {
+        saveSharedPlayerToCloud(user.uid, updated).catch((e) => console.error(e));
+      }
+    },
+    [user]
+  );
+
+  const handleSavePreset = useCallback(
+    (preset: DraftPreset, isNew: boolean) => {
+      setDrafts((prev) => {
+        const next = isNew
+          ? [preset, ...prev]
+          : prev.map((d) => (d.id === preset.id ? preset : d));
+        localStore.setDrafts(next);
+        return next;
+      });
+      if (user?.emailVerified) {
+        saveDraftToCloud(user.uid, preset, isNew).catch((e) => console.error(e));
+      }
+    },
+    [user]
+  );
+
+  const handleDeletePreset = useCallback(
+    (id: string) => {
+      setDrafts((prev) => {
+        const next = prev.filter((d) => d.id !== id);
+        localStore.setDrafts(next);
+        return next;
+      });
+      if (user?.emailVerified) {
+        deleteDraftFromCloud(user.uid, id).catch((e) => console.error(e));
+      }
+    },
+    [user]
+  );
+
+  const handleSaveTactic = useCallback(
+    (setup: TacticSetup) => {
+      setTactics((prev) => {
+        const next = [setup, ...prev.filter((t) => t.id !== setup.id)];
+        localStore.setTactics(next);
+        return next;
+      });
+      if (user?.emailVerified) {
+        saveTacticToCloud(user.uid, setup).catch((e) => console.error(e));
+      }
+    },
+    [user]
+  );
+
+  const handleDeleteTactic = useCallback(
+    (id: string) => {
+      setTactics((prev) => {
+        const next = prev.filter((t) => t.id !== id);
+        localStore.setTactics(next);
+        return next;
+      });
+      if (user?.emailVerified) {
+        deleteTacticFromCloud(user.uid, id).catch((e) => console.error(e));
+      }
+    },
+    [user]
+  );
+
+  const handleSaveLobby = useCallback(
+    async (
+      lobby: MatchLobby,
+      isNew: boolean,
+      notifyTg: boolean
+    ): Promise<TelegramNotifyResult | null> => {
+      if (!isAdminUser(user) || !user) return null;
+      const nowIso = new Date().toISOString();
+      const saved: MatchLobby = {
+        ...lobby,
+        ownerId: user.uid,
+        createdAt: isNew ? nowIso : lobby.createdAt || nowIso,
+        updatedAt: nowIso,
+        rsvps: isNew ? [] : lobby.rsvps || [],
+      };
+      setLobbies((prev) => {
+        const next = isNew
+          ? [saved, ...prev]
+          : prev.map((l) => (l.id === saved.id ? saved : l));
+        next.sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
+        localStore.setLobbies(next);
+        return next;
+      });
+      await saveSharedLobbyToCloud(user.uid, saved, isNew).catch((e) => console.error(e));
+      if (notifyTg) {
+        const res = await sendTelegramNotification(isNew ? 'created' : 'updated', saved);
+        refreshTelegramReactions();
+        return res;
+      }
+      return null;
+    },
+    [user, refreshTelegramReactions]
+  );
+
+  const handleDeleteLobby = useCallback(
+    async (id: string, notifyTg: boolean): Promise<TelegramNotifyResult | null> => {
+      if (!isAdminUser(user)) return null;
+      const target = lobbies.find((l) => l.id === id);
+      setLobbies((prev) => {
+        const next = prev.filter((l) => l.id !== id);
+        localStore.setLobbies(next);
+        return next;
+      });
+      await deleteSharedLobbyFromCloud(id).catch((e) => console.error(e));
+      if (notifyTg && target) {
+        const res = await sendTelegramNotification('cancelled', { ...target, status: 'cancelled' });
+        refreshTelegramReactions();
+        return res;
+      }
+      return null;
+    },
+    [user, lobbies, refreshTelegramReactions]
+  );
+
+  const handleSendLobbyReminder = useCallback(
+    async (lobby: MatchLobby): Promise<TelegramNotifyResult> => {
+      const res = await sendTelegramNotification('reminder', lobby);
+      refreshTelegramReactions();
+      return res;
+    },
+    [refreshTelegramReactions]
+  );
+
+  const handleLinkTelegramPlayer = useCallback(
+    async (params: {
+      tgUserKey: string;
+      playerId: string;
+      nickname: string;
+      role: LobbyRole;
+      tgName: string;
+    }): Promise<TelegramNotifyResult> => {
+      const res = await linkTelegramUserToPlayer(params);
+      if (res.ok) {
+        await refreshTelegramReactions();
+      }
+      return res;
+    },
+    [refreshTelegramReactions]
+  );
+
+  const handleRsvpLobby = useCallback(
+    async (
+      lobbyId: string,
+      rsvp: LobbyRsvp,
+      notifyTg: boolean
+    ): Promise<TelegramNotifyResult | null> => {
+      if (!user?.emailVerified) return null;
+      const target = lobbies.find((l) => l.id === lobbyId);
+      setLobbies((prev) => {
+        const next = prev.map((l) => {
+          if (l.id !== lobbyId) return l;
+          const others = (l.rsvps || []).filter((r) => r.userId !== rsvp.userId);
+          return { ...l, rsvps: [...others, rsvp] };
+        });
+        localStore.setLobbies(next);
+        return next;
+      });
+      await saveLobbyRsvpToCloud(lobbyId, rsvp).catch((e) => console.error(e));
+      if (notifyTg && target) {
+        const res = await sendTelegramNotification('rsvp', target, {
+          nickname: rsvp.displayName,
+          role: rsvp.role,
+          response: rsvp.response,
+        });
+        refreshTelegramReactions();
+        return res;
+      }
+      return null;
+    },
+    [user, lobbies, refreshTelegramReactions]
+  );
+
+  const handleNavigate = (tab: NavTab) => {
+    setActiveTab(tab);
+    if (tab !== 'roster') {
+      setSelectedPlayerId(null);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenPlayer = (playerId: string) => {
+    setSelectedPlayerId(playerId);
+    setActiveTab('roster');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenInSandbox = (draft: ActiveDraftState) => {
+    setActiveDraft(draft);
+    setSandboxDraftToLoad(draft);
+    setActiveTab('sandbox');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleClearInitialDraft = useCallback(() => {
+    setSandboxDraftToLoad(null);
+  }, []);
+
+  return (
+    <div className="min-h-screen bg-[#0B0E11] text-[#E6EAEF] flex flex-col">
+      {/* Compact Top Bar */}
+      <header className="sticky top-0 z-30 h-14 sm:h-16 bg-[#0B0E11]/95 backdrop-blur-md">
+        <div className="max-w-[1360px] mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Открыть меню"
+              className="w-10 h-10 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-[#C4CCD4] hover:text-white hover:bg-white/8 transition-colors"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <button
+              onClick={() => handleNavigate('home')}
+              className="font-display text-lg sm:text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0"
+            >
+              Iron Mantis
+            </button>
+          </div>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+            {NAV_ITEMS.map(({ id, label, Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => handleNavigate(id)}
+                  className={`inline-flex items-center gap-2 py-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                    active
+                      ? 'text-white border-[#22C55E]'
+                      : 'text-[#9AA5B1] border-transparent hover:text-white'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${active ? 'text-[#22C55E]' : ''}`} />
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center shrink-0">
+            {user ? (
+              <button
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Профиль"
+                title={user.displayName || user.email || 'Аккаунт'}
+                className="w-10 h-10 sm:w-auto sm:h-9 sm:px-3 inline-flex items-center justify-center gap-2 text-xs font-medium text-[#E6EAEF] bg-white/8 hover:bg-white/14 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <UserCircle2 className="w-5 h-5 sm:w-4 sm:h-4 text-[#22C55E]" />
+                <span className="hidden sm:inline max-w-[120px] truncate">
+                  {user.displayName?.split(' ')[0] || 'Аккаунт'}
+                </span>
+              </button>
+            ) : (
+              <button
+                onClick={handleSignIn}
+                aria-label="Войти через Google"
+                title="Войти"
+                className="w-10 h-10 sm:w-auto sm:h-9 sm:px-3.5 inline-flex items-center justify-center gap-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogIn className="w-4 h-4" />
+                <span className="hidden sm:inline">Войти</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <button
+        onClick={() => setDrawerOpen(true)}
+        aria-label="Открыть меню"
+        className={`fixed left-0 top-1/2 -translate-y-1/2 z-30 hidden lg:flex items-center justify-center w-6 h-16 rounded-r-lg bg-[#12161B] hover:bg-[#181D24] text-[#9AA5B1] hover:text-[#22C55E] transition-all ${
+          drawerOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
+      >
+        <ChevronRight className="w-4 h-4" />
+      </button>
+
+      <LeftDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        activeTab={activeTab}
+        onSelectTab={handleNavigate}
+        user={user}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+        onTelegramAuth={() => setTgAuthModalOpen(true)}
+        tgLinkedNickname={myTelegramLink?.nickname}
+        syncing={syncing}
+      />
+
+      <TelegramAuthModal
+        open={tgAuthModalOpen}
+        onClose={() => setTgAuthModalOpen(false)}
+        user={user}
+        players={players}
+        myTelegramLink={myTelegramLink}
+        botUsername={tgBotUsername}
+        tgConfigured={tgConfigured}
+        onSignInGoogle={handleSignIn}
+      />
+
+      {authError && (
+        <div className="max-w-[1360px] w-full mx-auto px-3 sm:px-6 pt-3">
+          <div className="px-3.5 py-2 text-xs text-red-200 bg-red-950/60 rounded-lg flex items-center justify-between gap-3">
+            <span>{authError}</span>
+            <button onClick={() => setAuthError(null)} className="text-red-300 hover:text-white">
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1 max-w-[1360px] w-full mx-auto px-3 sm:px-6 pt-4 sm:pt-7 pb-20 md:pb-8">
+        {activeTab === 'home' && (
+          <HomeView
+            event={event}
+            onSaveEvent={handleSaveEvent}
+            isAdmin={isAdmin}
+            players={players}
+            lobbiesCount={lobbies.length}
+            draftsCount={drafts.length}
+            onNavigate={handleNavigate}
+            onOpenPlayer={handleOpenPlayer}
+          />
+        )}
+
+        {activeTab === 'roster' && (
+          <RosterView
+            players={players}
+            selectedPlayerId={selectedPlayerId}
+            onSelectPlayer={setSelectedPlayerId}
+            onUpdatePlayer={handleUpdatePlayer}
+            onUsePlayerInDraft={() => handleNavigate('draft')}
+            isAdmin={isAdmin}
+          />
+        )}
+
+        {activeTab === 'lobbies' && (
+          <LobbyView
+            lobbies={lobbies}
+            players={players}
+            user={user}
+            isAdmin={isAdmin}
+            tgConfigured={tgConfigured}
+            tgReactions={tgReactions}
+            tgPlayerLinks={tgPlayerLinks}
+            onRefreshReactions={refreshTelegramReactions}
+            onLinkTelegramPlayer={handleLinkTelegramPlayer}
+            onOpenTelegramAuth={() => setTgAuthModalOpen(true)}
+            onSignIn={handleSignIn}
+            onSaveLobby={handleSaveLobby}
+            onDeleteLobby={handleDeleteLobby}
+            onSendReminder={handleSendLobbyReminder}
+            onRsvpLobby={handleRsvpLobby}
+          />
+        )}
+
+        {activeTab === 'draft' && (
+          <DraftView
+            players={players}
+            drafts={drafts}
+            activeDraft={activeDraft}
+            onChangeActiveDraft={setActiveDraft}
+            onSavePreset={handleSavePreset}
+            onDeletePreset={handleDeletePreset}
+            onOpenInSandbox={handleOpenInSandbox}
+          />
+        )}
+
+        {activeTab === 'sandbox' && (
+          <SandboxView
+            drafts={drafts}
+            activeDraft={activeDraft}
+            tactics={tactics}
+            onSaveTactic={handleSaveTactic}
+            onDeleteTactic={handleDeleteTactic}
+            initialDraftToLoad={sandboxDraftToLoad}
+            onClearInitialDraft={handleClearInitialDraft}
+          />
+        )}
+      </main>
+
+      <nav
+        aria-label="Мобильная навигация"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] bg-[#0E1217]/95 backdrop-blur-md grid grid-cols-5"
+      >
+        {NAV_ITEMS.map(({ id, label, Icon }) => {
+          const active = activeTab === id;
+          return (
+            <button
+              key={id}
+              onClick={() => handleNavigate(id)}
+              aria-label={label}
+              className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                active ? 'text-[#22C55E]' : 'text-[#83909E] hover:text-white'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[10px] font-medium leading-none">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <footer className="hidden md:block py-5 mt-auto">
+        <div className="max-w-[1360px] mx-auto px-6 flex items-center justify-between text-xs text-[#6B7685]">
+          <span>Iron Mantis</span>
+          <div className="flex items-center gap-4">
+            {NAV_ITEMS.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                onClick={() => handleNavigate(id)}
+                className="inline-flex items-center gap-1.5 hover:text-[#C4CCD4] transition-colors"
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppShell />
+    </ErrorBoundary>
+  );
+}

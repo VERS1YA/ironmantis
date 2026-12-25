@@ -1,0 +1,305 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'wildriftboostvers1ya@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // Validation blueprint: MatchInfo
+    function isValidMatchInfo(data, userId) {
+      return data.keys().hasAll(['ownerId', 'opponent', 'opponentTag', 'tournament', 'scheduledAt', 'format', 'side', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'opponent', 'opponentTag', 'tournament', 'stage', 'scheduledAt', 'format', 'side', 'patch', 'notes', 'updatedAt'])
+        && data.ownerId == userId
+        && data.opponent is string && data.opponent.size() >= 1 && data.opponent.size() <= 80
+        && data.opponentTag is string && data.opponentTag.size() >= 1 && data.opponentTag.size() <= 10
+        && data.tournament is string && data.tournament.size() >= 1 && data.tournament.size() <= 100
+        && (!('stage' in data) || (data.stage is string && data.stage.size() <= 60))
+        && data.scheduledAt is string && data.scheduledAt.size() <= 40
+        && data.format in ['BO1', 'BO3', 'BO5', 'BO7']
+        && data.side in ['blue', 'red']
+        && (!('patch' in data) || (data.patch is string && data.patch.size() <= 24))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 600))
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: Shared public EventInfo (admin-managed)
+    function isValidEventInfo(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'scheduledAt', 'isPublic', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'category', 'scheduledAt', 'place', 'details', 'isPublic', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.category in ['match', 'scrim', 'tournament', 'training', 'meeting', 'other']
+        && data.scheduledAt is string && data.scheduledAt.size() <= 40
+        && (!('place' in data) || (data.place is string && data.place.size() <= 80))
+        && (!('details' in data) || (data.details is string && data.details.size() <= 300))
+        && data.isPublic is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: Shared public PlayerProfile (admin-managed)
+    function isValidSharedPlayerProfile(data, playerId) {
+      return data.keys().hasAll(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isPublic', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.id == playerId
+        && isValidId(data.id)
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40
+        && data.role in ['top', 'jungle', 'mid', 'adc', 'sup', 'sub']
+        && data.isSub is bool
+        && (!('isCaptain' in data) || data.isCaptain is bool)
+        && data.isPublic is bool
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
+        && isBoundedStringList(data.tierS, 24)
+        && isBoundedStringList(data.tierA, 24)
+        && isBoundedStringList(data.tierB, 24)
+        && isBoundedStringList(data.tierC, 24)
+        && isBoundedStringList(data.tierD, 24)
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: User-scoped PlayerProfile
+    function isValidPlayerProfile(data, userId, playerId) {
+      return data.keys().hasAll(['ownerId', 'id', 'nickname', 'role', 'isSub', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
+        && data.ownerId == userId
+        && data.id == playerId
+        && isValidId(data.id)
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40
+        && data.role in ['top', 'jungle', 'mid', 'adc', 'sup', 'sub']
+        && data.isSub is bool
+        && (!('isCaptain' in data) || data.isCaptain is bool)
+        && (!('isPublic' in data) || data.isPublic is bool)
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
+        && isBoundedStringList(data.tierS, 24)
+        && isBoundedStringList(data.tierA, 24)
+        && isBoundedStringList(data.tierB, 24)
+        && isBoundedStringList(data.tierC, 24)
+        && isBoundedStringList(data.tierD, 24)
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: DraftPreset
+    function isValidDraftPreset(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'ourSide', 'blueBans', 'redBans', 'bluePicks', 'redPicks', 'ourLineup', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'note', 'ourSide', 'blueBans', 'redBans', 'bluePicks', 'redPicks', 'ourLineup', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400))
+        && data.ourSide in ['blue', 'red']
+        && isBoundedStringList(data.blueBans, 5)
+        && isBoundedStringList(data.redBans, 5)
+        && isBoundedStringList(data.bluePicks, 5)
+        && isBoundedStringList(data.redPicks, 5)
+        && isBoundedStringList(data.ourLineup, 5)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: TacticSetup
+    function isValidTacticSetup(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'tokens', 'destroyedTowers', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'draftName', 'tokens', 'destroyedTowers', 'notes', 'updatedAt'])
+        && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('draftName' in data) || (data.draftName is string && data.draftName.size() <= 80))
+        && data.tokens is list && data.tokens.size() <= 50 && (data.tokens.size() == 0 || data.tokens[0] is map)
+        && isBoundedStringList(data.destroyedTowers, 24)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: Shared public MatchLobby (admin-managed)
+    function isValidMatchLobby(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'format', 'side', 'scheduledAt', 'status', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'opponent', 'format', 'side', 'scheduledAt', 'place', 'notes', 'status', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && (!('opponent' in data) || (data.opponent is string && data.opponent.size() <= 80))
+        && data.format in ['BO1', 'BO3', 'BO5', 'BO7']
+        && data.side in ['blue', 'red', 'any']
+        && data.scheduledAt is string && data.scheduledAt.size() <= 40
+        && (!('place' in data) || (data.place is string && data.place.size() <= 80))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.status in ['scheduled', 'ready', 'cancelled', 'finished']
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: LobbyRsvp subcollection (no PII)
+    function isValidLobbyRsvp(data, userId) {
+      return data.keys().hasAll(['userId', 'displayName', 'role', 'response', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'role', 'response', 'updatedAt'])
+        && data.userId == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.role in ['top', 'jungle', 'mid', 'adc', 'sup', 'sub', 'flex']
+        && data.response in ['in', 'maybe', 'out']
+        && data.updatedAt is timestamp;
+    }
+
+    // Official shared Iron Mantis upcoming event: readable by everyone (public non-PII schedule data),
+    // writable strictly by the verified admin account.
+    match /events/{eventId} {
+      allow get: if isValidId(eventId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(eventId)
+        && isValidEventInfo(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(eventId)
+        && isValidEventInfo(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'title', 'category', 'scheduledAt', 'place', 'details', 'isPublic', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    // Official shared Iron Mantis roster: readable by everyone (public non-PII game data),
+    // writable strictly by the verified admin account.
+    match /players/{playerId} {
+      allow get: if isValidId(playerId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(playerId)
+        && isValidSharedPlayerProfile(incoming(), playerId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(playerId)
+        && isValidSharedPlayerProfile(incoming(), playerId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(playerId);
+    }
+
+    // Official shared Iron Mantis match lobbies: readable by everyone (public non-PII schedule data),
+    // created/updated/deleted strictly by the verified admin account.
+    match /lobbies/{lobbyId} {
+      allow get: if isValidId(lobbyId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isAdmin() && isValidId(lobbyId)
+        && isValidMatchLobby(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(lobbyId)
+        && isValidMatchLobby(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'title', 'opponent', 'format', 'side', 'scheduledAt', 'place', 'notes', 'status', 'isPublic', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(lobbyId);
+
+      // Subcollection for player RSVP responses (Master Gate checks parent lobby exists)
+      match /rsvps/{userId} {
+        allow get: if isValidId(lobbyId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/lobbies/$(lobbyId));
+        allow list: if existing().response in ['in', 'maybe', 'out']
+          && exists(/databases/$(database)/documents/lobbies/$(lobbyId));
+        allow create: if isVerified() && isOwner(userId) && isValidId(lobbyId) && isValidId(userId)
+          && isValidLobbyRsvp(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/lobbies/$(lobbyId));
+        allow update: if isVerified() && isOwner(userId) && isValidId(lobbyId) && isValidId(userId)
+          && isValidLobbyRsvp(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'response', 'updatedAt'])
+          && exists(/databases/$(database)/documents/lobbies/$(lobbyId));
+        allow delete: if isValidId(lobbyId) && isValidId(userId)
+          && (isAdmin() || (isVerified() && isOwner(userId)));
+      }
+    }
+
+    match /users/{userId} {
+      match /matches/{matchId} {
+        allow get: if isOwner(userId) && isValidId(matchId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(matchId)
+          && isValidMatchInfo(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(matchId)
+          && isValidMatchInfo(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['opponent', 'opponentTag', 'tournament', 'stage', 'scheduledAt', 'format', 'side', 'patch', 'notes', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(matchId);
+      }
+
+      // User-scoped player copies are also restricted to verified admin writes
+      match /players/{playerId} {
+        allow get: if isOwner(userId) && isValidId(playerId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isAdmin() && isOwner(userId) && isValidId(playerId)
+          && isValidPlayerProfile(incoming(), userId, playerId)
+          && incoming().updatedAt == request.time;
+        allow update: if isAdmin() && isOwner(userId) && isValidId(playerId)
+          && isValidPlayerProfile(incoming(), userId, playerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt']);
+        allow delete: if isAdmin() && isOwner(userId) && isValidId(playerId);
+      }
+
+      match /drafts/{draftId} {
+        allow get: if isOwner(userId) && isValidId(draftId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(draftId)
+          && isValidDraftPreset(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(draftId)
+          && isValidDraftPreset(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'note', 'ourSide', 'blueBans', 'redBans', 'bluePicks', 'redPicks', 'ourLineup', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(draftId);
+      }
+
+      match /tactics/{tacticId} {
+        allow get: if isOwner(userId) && isValidId(tacticId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(tacticId)
+          && isValidTacticSetup(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(tacticId)
+          && isValidTacticSetup(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'draftName', 'tokens', 'destroyedTowers', 'notes', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(tacticId);
+      }
+    }
+  }
+}

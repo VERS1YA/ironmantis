@@ -1,0 +1,534 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  where,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import { DEFAULT_DRAFTS, DEFAULT_EVENT, DEFAULT_MATCH, DEFAULT_PLAYERS } from '../data/defaults';
+import type {
+  DraftPreset,
+  EventCategory,
+  EventInfo,
+  LobbyRole,
+  LobbyRsvp,
+  LobbyRsvpResponse,
+  LobbySide,
+  LobbyStatus,
+  MatchInfo,
+  MatchLobby,
+  PlayerProfile,
+  TacticSetup,
+} from '../types';
+
+const LS_KEYS = {
+  event: 'im_event_v1',
+  match: 'im_match_v1',
+  players: 'im_players_v1',
+  drafts: 'im_drafts_v1',
+  tactics: 'im_tactics_v1',
+  lobbies: 'im_lobbies_v1',
+};
+
+function readLS<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLS<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota failures
+  }
+}
+
+function toIsoString(val: unknown): string {
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof val === 'string') return val;
+  return new Date().toISOString();
+}
+
+function sanitizeArray(arr: string[], maxLen: number): string[] {
+  return arr.slice(0, maxLen).map((s) => (typeof s === 'string' ? s.slice(0, 64) : ''));
+}
+
+function normalizePlayer(p: PlayerProfile): PlayerProfile {
+  if (p.id === 'turbopudge2007') {
+    return {
+      ...p,
+      nickname: p.nickname === 'TurboPudge2007' ? 'TurboPudge' : p.nickname,
+      isCaptain: p.isCaptain ?? true,
+    };
+  }
+  if (p.id === 'brasl' && p.role === 'sub') {
+    return {
+      ...p,
+      role: 'mid',
+    };
+  }
+  return p;
+}
+
+export const localStore = {
+  getEvent: (): EventInfo => readLS(LS_KEYS.event, DEFAULT_EVENT),
+  setEvent: (event: EventInfo) => writeLS(LS_KEYS.event, event),
+  getMatch: (): MatchInfo => readLS(LS_KEYS.match, DEFAULT_MATCH),
+  setMatch: (match: MatchInfo) => writeLS(LS_KEYS.match, match),
+  getPlayers: (): PlayerProfile[] => readLS(LS_KEYS.players, DEFAULT_PLAYERS).map(normalizePlayer),
+  setPlayers: (players: PlayerProfile[]) => writeLS(LS_KEYS.players, players),
+  getDrafts: (): DraftPreset[] => readLS(LS_KEYS.drafts, DEFAULT_DRAFTS),
+  setDrafts: (drafts: DraftPreset[]) => writeLS(LS_KEYS.drafts, drafts),
+  getTactics: (): TacticSetup[] => readLS(LS_KEYS.tactics, []),
+  setTactics: (tactics: TacticSetup[]) => writeLS(LS_KEYS.tactics, tactics),
+  getLobbies: (): MatchLobby[] => readLS(LS_KEYS.lobbies, []),
+  setLobbies: (lobbies: MatchLobby[]) => writeLS(LS_KEYS.lobbies, lobbies),
+};
+
+const VALID_EVENT_CATEGORIES: EventCategory[] = [
+  'match',
+  'scrim',
+  'tournament',
+  'training',
+  'meeting',
+  'other',
+];
+
+// Public shared upcoming event (writable only by verified admin in firestore.rules)
+export async function fetchSharedEvent(): Promise<EventInfo | null> {
+  const path = 'events';
+  try {
+    const q = query(collection(db, path), where('isPublic', '==', true), limit(1));
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+    const d = snap.docs[0].data();
+    const category = VALID_EVENT_CATEGORIES.includes(d.category as EventCategory)
+      ? (d.category as EventCategory)
+      : 'other';
+    return {
+      title: String(d.title || DEFAULT_EVENT.title),
+      category,
+      scheduledAt: String(d.scheduledAt || DEFAULT_EVENT.scheduledAt),
+      place: d.place ? String(d.place) : '',
+      details: d.details ? String(d.details) : '',
+      updatedAt: toIsoString(d.updatedAt),
+    };
+  } catch (error) {
+    console.warn(`Could not load shared event (${path}):`, error);
+    return null;
+  }
+}
+
+export async function saveSharedEventToCloud(uid: string, event: EventInfo): Promise<void> {
+  const path = 'events/next';
+  try {
+    const category = VALID_EVENT_CATEGORIES.includes(event.category)
+      ? event.category
+      : 'other';
+    await setDoc(doc(db, 'events', 'next'), {
+      ownerId: uid,
+      title: event.title.trim().slice(0, 100) || 'Событие',
+      category,
+      scheduledAt: event.scheduledAt.slice(0, 40),
+      place: (event.place || '').trim().slice(0, 80),
+      details: (event.details || '').trim().slice(0, 300),
+      isPublic: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// Public shared roster (writable only by verified admin in firestore.rules)
+export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
+  const playersPath = 'players';
+  try {
+    const q = query(collection(db, playersPath), where('isPublic', '==', true), limit(20));
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+
+    const loaded: PlayerProfile[] = snap.docs.map((docSnap) => {
+      const d = docSnap.data();
+      return normalizePlayer({
+        id: docSnap.id,
+        nickname: String(d.nickname || docSnap.id),
+        role: d.role,
+        isSub: Boolean(d.isSub),
+        isCaptain: typeof d.isCaptain === 'boolean' ? d.isCaptain : undefined,
+        bio: String(d.bio || ''),
+        tiers: {
+          S: Array.isArray(d.tierS) ? d.tierS.map(String) : [],
+          A: Array.isArray(d.tierA) ? d.tierA.map(String) : [],
+          B: Array.isArray(d.tierB) ? d.tierB.map(String) : [],
+          C: Array.isArray(d.tierC) ? d.tierC.map(String) : [],
+          D: Array.isArray(d.tierD) ? d.tierD.map(String) : [],
+        },
+        updatedAt: toIsoString(d.updatedAt),
+      });
+    });
+
+    const order = DEFAULT_PLAYERS.map((p) => p.id);
+    loaded.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    return loaded;
+  } catch (error) {
+    console.warn('Could not load shared players:', error);
+    return null;
+  }
+}
+
+export async function saveSharedPlayerToCloud(uid: string, player: PlayerProfile): Promise<void> {
+  const path = `players/${player.id}`;
+  try {
+    await setDoc(doc(db, 'players', player.id), {
+      ownerId: uid,
+      id: player.id,
+      nickname: player.nickname.slice(0, 40),
+      role: player.role,
+      isSub: player.isSub,
+      isCaptain: Boolean(player.isCaptain),
+      isPublic: true,
+      bio: (player.bio || '').slice(0, 300),
+      tierS: sanitizeArray(player.tiers.S, 24),
+      tierA: sanitizeArray(player.tiers.A, 24),
+      tierB: sanitizeArray(player.tiers.B, 24),
+      tierC: sanitizeArray(player.tiers.C, 24),
+      tierD: sanitizeArray(player.tiers.D, 24),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// User-scoped workspace (matches, drafts, tactics)
+export async function fetchUserWorkspace(uid: string): Promise<{
+  match: MatchInfo | null;
+  drafts: DraftPreset[] | null;
+  tactics: TacticSetup[] | null;
+}> {
+  let match: MatchInfo | null = null;
+  let drafts: DraftPreset[] | null = null;
+  let tactics: TacticSetup[] | null = null;
+
+  const matchPath = `users/${uid}/matches`;
+  try {
+    const matchSnap = await getDoc(doc(db, matchPath, 'next'));
+    if (matchSnap.exists()) {
+      const d = matchSnap.data();
+      match = {
+        opponent: String(d.opponent || DEFAULT_MATCH.opponent),
+        opponentTag: String(d.opponentTag || DEFAULT_MATCH.opponentTag),
+        tournament: String(d.tournament || DEFAULT_MATCH.tournament),
+        stage: String(d.stage || ''),
+        scheduledAt: String(d.scheduledAt || DEFAULT_MATCH.scheduledAt),
+        format: (d.format as MatchInfo['format']) || 'BO3',
+        side: d.side === 'red' ? 'red' : 'blue',
+        patch: String(d.patch || ''),
+        notes: String(d.notes || ''),
+        updatedAt: toIsoString(d.updatedAt),
+      };
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `${matchPath}/next`);
+  }
+
+  const draftsPath = `users/${uid}/drafts`;
+  try {
+    const q = query(collection(db, draftsPath), where('ownerId', '==', uid), limit(50));
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      drafts = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            name: String(d.name || 'Без названия'),
+            note: String(d.note || ''),
+            ourSide: (d.ourSide === 'red' ? 'red' : 'blue') as 'blue' | 'red',
+            blueBans: Array.isArray(d.blueBans) ? d.blueBans.map(String) : ['', '', '', '', ''],
+            redBans: Array.isArray(d.redBans) ? d.redBans.map(String) : ['', '', '', '', ''],
+            bluePicks: Array.isArray(d.bluePicks) ? d.bluePicks.map(String) : ['', '', '', '', ''],
+            redPicks: Array.isArray(d.redPicks) ? d.redPicks.map(String) : ['', '', '', '', ''],
+            ourLineup: Array.isArray(d.ourLineup)
+              ? d.ourLineup.map(String)
+              : DEFAULT_PLAYERS.slice(0, 5).map((p) => p.id),
+            createdAt: toIsoString(d.createdAt),
+            updatedAt: toIsoString(d.updatedAt),
+          };
+        })
+        .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, draftsPath);
+  }
+
+  const tacticsPath = `users/${uid}/tactics`;
+  try {
+    const q = query(collection(db, tacticsPath), where('ownerId', '==', uid), limit(30));
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      tactics = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            name: String(d.name || 'Схема'),
+            draftName: String(d.draftName || ''),
+            tokens: Array.isArray(d.tokens) ? d.tokens : [],
+            destroyedTowers: Array.isArray(d.destroyedTowers) ? d.destroyedTowers.map(String) : [],
+            notes: String(d.notes || ''),
+            updatedAt: toIsoString(d.updatedAt),
+          };
+        })
+        .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, tacticsPath);
+  }
+
+  return { match, drafts, tactics };
+}
+
+export async function saveMatchToCloud(uid: string, match: MatchInfo): Promise<void> {
+  const path = `users/${uid}/matches/next`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'matches', 'next'), {
+      ownerId: uid,
+      opponent: match.opponent.trim().slice(0, 80) || 'Соперник',
+      opponentTag: match.opponentTag.trim().slice(0, 10) || 'OPP',
+      tournament: match.tournament.trim().slice(0, 100) || 'Турнир',
+      stage: (match.stage || '').trim().slice(0, 60),
+      scheduledAt: match.scheduledAt.slice(0, 40),
+      format: match.format,
+      side: match.side,
+      patch: (match.patch || '').trim().slice(0, 24),
+      notes: (match.notes || '').trim().slice(0, 600),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveDraftToCloud(uid: string, draft: DraftPreset, isNew: boolean): Promise<void> {
+  const path = `users/${uid}/drafts/${draft.id}`;
+  try {
+    const base = {
+      ownerId: uid,
+      name: draft.name.trim().slice(0, 80) || 'Без названия',
+      note: (draft.note || '').trim().slice(0, 400),
+      ourSide: draft.ourSide,
+      blueBans: sanitizeArray(draft.blueBans, 5),
+      redBans: sanitizeArray(draft.redBans, 5),
+      bluePicks: sanitizeArray(draft.bluePicks, 5),
+      redPicks: sanitizeArray(draft.redPicks, 5),
+      ourLineup: sanitizeArray(draft.ourLineup, 5),
+      updatedAt: serverTimestamp(),
+    };
+    if (isNew) {
+      await setDoc(doc(db, 'users', uid, 'drafts', draft.id), {
+        ...base,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'users', uid, 'drafts', draft.id), base, { merge: true });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteDraftFromCloud(uid: string, draftId: string): Promise<void> {
+  const path = `users/${uid}/drafts/${draftId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'drafts', draftId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveTacticToCloud(uid: string, tactic: TacticSetup): Promise<void> {
+  const path = `users/${uid}/tactics/${tactic.id}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'tactics', tactic.id), {
+      ownerId: uid,
+      name: tactic.name.trim().slice(0, 80) || 'Схема',
+      draftName: (tactic.draftName || '').slice(0, 80),
+      tokens: tactic.tokens.slice(0, 50),
+      destroyedTowers: sanitizeArray(tactic.destroyedTowers, 24),
+      notes: (tactic.notes || '').slice(0, 400),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteTacticFromCloud(uid: string, tacticId: string): Promise<void> {
+  const path = `users/${uid}/tactics/${tacticId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'tactics', tacticId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+const VALID_LOBBY_FORMATS: MatchLobby['format'][] = ['BO1', 'BO3', 'BO5', 'BO7'];
+const VALID_LOBBY_SIDES: LobbySide[] = ['blue', 'red', 'any'];
+const VALID_LOBBY_STATUSES: LobbyStatus[] = ['scheduled', 'ready', 'cancelled', 'finished'];
+const VALID_LOBBY_ROLES: LobbyRole[] = ['top', 'jungle', 'mid', 'adc', 'sup', 'sub', 'flex'];
+const VALID_LOBBY_RESPONSES: LobbyRsvpResponse[] = ['in', 'maybe', 'out'];
+
+export async function fetchLobbyRsvps(lobbyId: string): Promise<LobbyRsvp[]> {
+  const path = `lobbies/${lobbyId}/rsvps`;
+  try {
+    const q = query(
+      collection(db, path),
+      where('response', 'in', ['in', 'maybe', 'out']),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((docSnap) => {
+      const d = docSnap.data();
+      const role = VALID_LOBBY_ROLES.includes(d.role as LobbyRole)
+        ? (d.role as LobbyRole)
+        : 'flex';
+      const response = VALID_LOBBY_RESPONSES.includes(d.response as LobbyRsvpResponse)
+        ? (d.response as LobbyRsvpResponse)
+        : 'maybe';
+      return {
+        userId: docSnap.id,
+        displayName: String(d.displayName || 'Игрок').slice(0, 40),
+        role,
+        response,
+        updatedAt: toIsoString(d.updatedAt),
+      };
+    });
+  } catch (error) {
+    console.warn(`Could not load lobby RSVPs (${path}):`, error);
+    return [];
+  }
+}
+
+export async function fetchSharedLobbies(): Promise<MatchLobby[]> {
+  const path = 'lobbies';
+  try {
+    const q = query(collection(db, path), where('isPublic', '==', true), limit(25));
+    const snap = await getDocs(q);
+    if (snap.empty) return [];
+
+    const base: MatchLobby[] = snap.docs.map((docSnap) => {
+      const d = docSnap.data();
+      const format = VALID_LOBBY_FORMATS.includes(d.format as MatchLobby['format'])
+        ? (d.format as MatchLobby['format'])
+        : 'BO3';
+      const side = VALID_LOBBY_SIDES.includes(d.side as LobbySide)
+        ? (d.side as LobbySide)
+        : 'any';
+      const status = VALID_LOBBY_STATUSES.includes(d.status as LobbyStatus)
+        ? (d.status as LobbyStatus)
+        : 'scheduled';
+      return {
+        id: docSnap.id,
+        ownerId: String(d.ownerId || ''),
+        title: String(d.title || 'Матч').slice(0, 100),
+        opponent: d.opponent ? String(d.opponent).slice(0, 80) : '',
+        format,
+        side,
+        scheduledAt: String(d.scheduledAt || new Date().toISOString()).slice(0, 40),
+        place: d.place ? String(d.place).slice(0, 80) : '',
+        notes: d.notes ? String(d.notes).slice(0, 300) : '',
+        status,
+        createdAt: toIsoString(d.createdAt),
+        updatedAt: toIsoString(d.updatedAt),
+        rsvps: [],
+      };
+    });
+
+    const withRsvps = await Promise.all(
+      base.map(async (lobby) => ({
+        ...lobby,
+        rsvps: await fetchLobbyRsvps(lobby.id),
+      }))
+    );
+
+    withRsvps.sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
+    return withRsvps;
+  } catch (error) {
+    console.warn('Could not load shared lobbies:', error);
+    return [];
+  }
+}
+
+export async function saveSharedLobbyToCloud(
+  uid: string,
+  lobby: MatchLobby,
+  isNew: boolean
+): Promise<void> {
+  const path = `lobbies/${lobby.id}`;
+  try {
+    const payload = {
+      ownerId: uid,
+      title: lobby.title.trim().slice(0, 100) || 'Матч',
+      opponent: (lobby.opponent || '').trim().slice(0, 80),
+      format: VALID_LOBBY_FORMATS.includes(lobby.format) ? lobby.format : 'BO3',
+      side: VALID_LOBBY_SIDES.includes(lobby.side) ? lobby.side : 'any',
+      scheduledAt: lobby.scheduledAt.slice(0, 40),
+      place: (lobby.place || '').trim().slice(0, 80),
+      notes: (lobby.notes || '').trim().slice(0, 300),
+      status: VALID_LOBBY_STATUSES.includes(lobby.status) ? lobby.status : 'scheduled',
+      isPublic: true,
+      updatedAt: serverTimestamp(),
+    };
+    if (isNew) {
+      await setDoc(doc(db, 'lobbies', lobby.id), {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'lobbies', lobby.id), payload, { merge: true });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteSharedLobbyFromCloud(lobbyId: string): Promise<void> {
+  const path = `lobbies/${lobbyId}`;
+  try {
+    await deleteDoc(doc(db, 'lobbies', lobbyId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveLobbyRsvpToCloud(
+  lobbyId: string,
+  rsvp: LobbyRsvp
+): Promise<void> {
+  const path = `lobbies/${lobbyId}/rsvps/${rsvp.userId}`;
+  try {
+    await setDoc(doc(db, 'lobbies', lobbyId, 'rsvps', rsvp.userId), {
+      userId: rsvp.userId,
+      displayName: rsvp.displayName.trim().slice(0, 40) || 'Игрок',
+      role: VALID_LOBBY_ROLES.includes(rsvp.role) ? rsvp.role : 'flex',
+      response: VALID_LOBBY_RESPONSES.includes(rsvp.response) ? rsvp.response : 'maybe',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}

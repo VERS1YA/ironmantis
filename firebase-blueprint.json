@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "EventInfo": {
+      "title": "EventInfo",
+      "description": "Ближайшее событие команды Iron Mantis (редактирует только админ).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["match", "scrim", "tournament", "training", "meeting", "other"] },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "place": { "type": "string", "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 300 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "scheduledAt", "isPublic", "updatedAt"]
+    },
+    "MatchInfo": {
+      "title": "MatchInfo",
+      "description": "Информация о следующем матче команды Iron Mantis.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "opponent": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "opponentTag": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "tournament": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "stage": { "type": "string", "maxLength": 60 },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "format": { "type": "string", "enum": ["BO1", "BO3", "BO5", "BO7"] },
+        "side": { "type": "string", "enum": ["blue", "red"] },
+        "patch": { "type": "string", "maxLength": 24 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "opponent", "opponentTag", "tournament", "scheduledAt", "format", "side", "updatedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Официальный профиль игрока команды Iron Mantis с тир-листом S–D (редактирует только админ).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "role": { "type": "string", "enum": ["top", "jungle", "mid", "adc", "sup", "sub"] },
+        "isSub": { "type": "boolean" },
+        "isCaptain": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "bio": { "type": "string", "maxLength": 300 },
+        "tierS": { "type": "array", "description": "Герои тира S (до 24)" },
+        "tierA": { "type": "array", "description": "Герои тира A (до 24)" },
+        "tierB": { "type": "array", "description": "Герои тира B (до 24)" },
+        "tierC": { "type": "array", "description": "Герои тира C (до 24)" },
+        "tierD": { "type": "array", "description": "Герои тира D (до 24)" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "nickname", "role", "isSub", "isPublic", "tierS", "tierA", "tierB", "tierC", "tierD", "updatedAt"]
+    },
+    "DraftPreset": {
+      "title": "DraftPreset",
+      "description": "Сохранённая комбинация драфта (баны и пики обеих сторон).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 400 },
+        "ourSide": { "type": "string", "enum": ["blue", "red"] },
+        "blueBans": { "type": "array" },
+        "redBans": { "type": "array" },
+        "bluePicks": { "type": "array" },
+        "redPicks": { "type": "array" },
+        "ourLineup": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "ourSide", "blueBans", "redBans", "bluePicks", "redPicks", "ourLineup", "createdAt", "updatedAt"]
+    },
+    "TacticSetup": {
+      "title": "TacticSetup",
+      "description": "Сохранённая расстановка героев и вардов на тактической мини-карте.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "draftName": { "type": "string", "maxLength": 80 },
+        "tokens": { "type": "array" },
+        "destroyedTowers": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "tokens", "destroyedTowers", "updatedAt"]
+    },
+    "MatchLobby": {
+      "title": "MatchLobby",
+      "description": "Запланированное лобби матча Iron Mantis (создаёт и редактирует только админ, видят все).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "opponent": { "type": "string", "maxLength": 80 },
+        "format": { "type": "string", "enum": ["BO1", "BO3", "BO5", "BO7"] },
+        "side": { "type": "string", "enum": ["blue", "red", "any"] },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "place": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["scheduled", "ready", "cancelled", "finished"] },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "format", "side", "scheduledAt", "status", "isPublic", "createdAt", "updatedAt"]
+    },
+    "LobbyRsvp": {
+      "title": "LobbyRsvp",
+      "description": "Ответ игрока на приглашение в лобби матча (без email и личных данных).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "role": { "type": "string", "enum": ["top", "jungle", "mid", "adc", "sup", "sub", "flex"] },
+        "response": { "type": "string", "enum": ["in", "maybe", "out"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "response", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/EventInfo" },
+      "description": "Официальное ближайшее событие команды Iron Mantis (чтение для всех, запись только для админа)."
+    },
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Официальный общий состав Iron Mantis и тир-листы S–D (чтение для всех, запись только для админа)."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchInfo" },
+      "description": "Настройки и информация о следующем матче пользователя."
+    },
+    "/users/{userId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Резервная копия профилей пользователя."
+    },
+    "/users/{userId}/drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/DraftPreset" },
+      "description": "Сохранённые заготовки драфта и банов."
+    },
+    "/users/{userId}/tactics/{tacticId}": {
+      "schema": { "$ref": "#/entities/TacticSetup" },
+      "description": "Сохранённые расстановки на тактической мини-карте."
+    },
+    "/lobbies/{lobbyId}": {
+      "schema": { "$ref": "#/entities/MatchLobby" },
+      "description": "Запланированные лобби матчей команды Iron Mantis (чтение для всех, запись только для админа)."
+    },
+    "/lobbies/{lobbyId}/rsvps/{userId}": {
+      "schema": { "$ref": "#/entities/LobbyRsvp" },
+      "description": "Ответы участников (Буду / Под вопросом / Не смогу) в конкретном лобби."
+    }
+  }
+}

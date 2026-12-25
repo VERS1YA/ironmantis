@@ -1,0 +1,182 @@
+import { auth } from './firebase';
+import type {
+  LobbyRole,
+  LobbyRsvpResponse,
+  MatchLobby,
+  TelegramPlayerLink,
+  TelegramReactionsMap,
+} from '../types';
+
+export type TelegramNotifyAction = 'created' | 'updated' | 'reminder' | 'cancelled' | 'rsvp';
+
+export interface TelegramStatusResult {
+  configured: boolean;
+  syncActive?: boolean;
+  botUsername?: string;
+  trackedLobbiesCount?: number;
+}
+
+export interface TelegramSyncData {
+  lobbies: TelegramReactionsMap;
+  playerLinks: Record<string, TelegramPlayerLink>;
+}
+
+export interface TelegramNotifyResult {
+  ok: boolean;
+  configured?: boolean;
+  messageId?: number;
+  message?: string;
+}
+
+export async function fetchTelegramStatus(): Promise<TelegramStatusResult> {
+  try {
+    const resp = await fetch('/api/telegram/status');
+    if (!resp.ok) return { configured: false };
+    const data = (await resp.json()) as Partial<TelegramStatusResult>;
+    return {
+      configured: Boolean(data.configured),
+      syncActive: Boolean(data.syncActive),
+      botUsername: typeof data.botUsername === 'string' ? data.botUsername : undefined,
+      trackedLobbiesCount:
+        typeof data.trackedLobbiesCount === 'number' ? data.trackedLobbiesCount : 0,
+    };
+  } catch {
+    return { configured: false };
+  }
+}
+
+export async function fetchTelegramReactions(): Promise<TelegramSyncData> {
+  try {
+    const resp = await fetch('/api/telegram/reactions', { cache: 'no-store' });
+    if (!resp.ok) return { lobbies: {}, playerLinks: {} };
+    const data = (await resp.json()) as Partial<TelegramSyncData>;
+    return {
+      lobbies: data.lobbies && typeof data.lobbies === 'object' ? data.lobbies : {},
+      playerLinks:
+        data.playerLinks && typeof data.playerLinks === 'object' ? data.playerLinks : {},
+    };
+  } catch {
+    return { lobbies: {}, playerLinks: {} };
+  }
+}
+
+export async function linkTelegramUserToPlayer(params: {
+  tgUserKey: string;
+  playerId: string;
+  nickname: string;
+  role: LobbyRole;
+  tgName: string;
+}): Promise<TelegramNotifyResult> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, message: 'Войдите через Google' };
+  }
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/telegram/link-player', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = (await resp.json()) as TelegramNotifyResult;
+    if (!resp.ok) {
+      return { ok: false, message: data.message || 'Не удалось привязать аккаунт' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export interface TelegramAuthCodeResult {
+  ok: boolean;
+  code?: string;
+  command?: string;
+  botUsername?: string;
+  deepLink?: string;
+  message?: string;
+}
+
+export async function createTelegramAuthCode(params: {
+  playerId: string;
+  nickname: string;
+  role: LobbyRole;
+}): Promise<TelegramAuthCodeResult> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, message: 'Войдите через Google' };
+  }
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/telegram/auth-code', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = (await resp.json()) as TelegramAuthCodeResult;
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message || 'Не удалось создать ссылку' };
+    }
+    return data;
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function sendTelegramNotification(
+  action: TelegramNotifyAction,
+  lobby: MatchLobby,
+  rsvp?: { nickname: string; role: LobbyRole; response: LobbyRsvpResponse }
+): Promise<TelegramNotifyResult> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, message: 'Войдите через Google для отправки уведомлений' };
+  }
+
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/telegram/notify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        action,
+        lobbyId: lobby.id,
+        title: lobby.title,
+        opponent: lobby.opponent || '',
+        format: lobby.format,
+        side: lobby.side,
+        scheduledAt: lobby.scheduledAt,
+        place: lobby.place || '',
+        notes: lobby.notes || '',
+        ...(rsvp
+          ? {
+              nickname: rsvp.nickname,
+              role: rsvp.role,
+              response: rsvp.response,
+            }
+          : {}),
+      }),
+    });
+
+    const data = (await resp.json()) as TelegramNotifyResult;
+    if (!resp.ok) {
+      return {
+        ok: false,
+        configured: data.configured,
+        message: data.message || 'Не удалось отправить уведомление',
+      };
+    }
+    return { ok: true, configured: true, messageId: data.messageId };
+  } catch {
+    return { ok: false, message: 'Сервер уведомлений недоступен' };
+  }
+}

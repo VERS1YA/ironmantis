@@ -1,0 +1,477 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Crosshair,
+  Lock,
+  Plus,
+  Search,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { CHAMPIONS, getChampion } from '../data/champions';
+import type { LaneRole, PlayerProfile, TierKey } from '../types';
+import { ROLE_LABELS, ROLE_SHORT, TIER_META, TIER_ORDER } from '../types';
+import { ChampionBadge } from './ChampionBadge';
+import { PlayerAvatar } from './PlayerAvatar';
+import { RoleIcon } from './RoleIcon';
+
+interface RosterViewProps {
+  players: PlayerProfile[];
+  selectedPlayerId: string | null;
+  onSelectPlayer: (id: string | null) => void;
+  onUpdatePlayer: (player: PlayerProfile) => void;
+  onUsePlayerInDraft: (playerId: string) => void;
+  isAdmin: boolean;
+}
+
+export function RosterView({
+  players,
+  selectedPlayerId,
+  onSelectPlayer,
+  onUpdatePlayer,
+  onUsePlayerInDraft,
+  isAdmin,
+}: RosterViewProps) {
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | LaneRole>('all');
+  const [pickerTier, setPickerTier] = useState<TierKey | null>(null);
+  const [dragChamp, setDragChamp] = useState<{ id: string; fromTier: TierKey } | null>(null);
+  const [dropTier, setDropTier] = useState<TierKey | null>(null);
+
+  const mainRoster = players.filter((p) => !p.isSub);
+  const subs = players.filter((p) => p.isSub);
+  const activePlayer = players.find((p) => p.id === selectedPlayerId) || null;
+
+  const assignedIds = useMemo(() => {
+    if (!activePlayer) return new Set<string>();
+    const s = new Set<string>();
+    TIER_ORDER.forEach((t) => activePlayer.tiers[t].forEach((id) => s.add(id)));
+    return s;
+  }, [activePlayer]);
+
+  const filteredCatalog = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return CHAMPIONS.filter((c) => {
+      if (roleFilter !== 'all' && !c.roles.includes(roleFilter)) return false;
+      if (q && !c.name.toLowerCase().includes(q) && !c.nameEn.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [search, roleFilter]);
+
+  const openPicker = (tier: TierKey) => {
+    if (!isAdmin) return;
+    setPickerTier(tier);
+    setSearch('');
+    setRoleFilter(activePlayer && activePlayer.role !== 'sub' ? activePlayer.role : 'all');
+  };
+
+  const addChampToTier = (champId: string, tier: TierKey) => {
+    if (!isAdmin || !activePlayer) return;
+    if (activePlayer.tiers[tier].length >= 24) return;
+    const nextTiers = { ...activePlayer.tiers };
+    TIER_ORDER.forEach((t) => {
+      nextTiers[t] = nextTiers[t].filter((id) => id !== champId);
+    });
+    nextTiers[tier] = [...nextTiers[tier], champId];
+    onUpdatePlayer({
+      ...activePlayer,
+      tiers: nextTiers,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const removeChamp = (champId: string, tier: TierKey) => {
+    if (!isAdmin || !activePlayer) return;
+    const nextTiers = {
+      ...activePlayer.tiers,
+      [tier]: activePlayer.tiers[tier].filter((id) => id !== champId),
+    };
+    onUpdatePlayer({
+      ...activePlayer,
+      tiers: nextTiers,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const moveChamp = (champId: string, from: TierKey, dir: -1 | 1) => {
+    if (!isAdmin || !activePlayer) return;
+    const idx = TIER_ORDER.indexOf(from);
+    const to = TIER_ORDER[idx + dir];
+    if (!to) return;
+    addChampToTier(champId, to);
+  };
+
+  const handleDropOnTier = (targetTier: TierKey) => {
+    if (!isAdmin || !dragChamp) return;
+    if (dragChamp.fromTier !== targetTier) {
+      addChampToTier(dragChamp.id, targetTier);
+    }
+    setDragChamp(null);
+    setDropTier(null);
+  };
+
+  if (activePlayer) {
+    return (
+      <div className="space-y-4 sm:space-y-6">
+        {/* Top bar */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            onClick={() => onSelectPlayer(null)}
+            aria-label="Назад к составу"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#C4CCD4] bg-[#12161B] hover:bg-[#181D24] hover:text-white rounded-lg transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Состав</span>
+          </button>
+
+          <button
+            onClick={() => onUsePlayerInDraft(activePlayer.id)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg transition-colors"
+          >
+            <Crosshair className="w-3.5 h-3.5" />
+            Драфт
+          </button>
+        </div>
+
+        {/* Profile Header (borderless, no stars, no bio text) */}
+        <section className="bg-[#12161B] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <PlayerAvatar
+                playerId={activePlayer.id}
+                nickname={activePlayer.nickname}
+                isCaptain={activePlayer.isCaptain}
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl"
+                crownClassName="w-4 h-4 p-[2.5px]"
+              />
+              <div className="min-w-0">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white truncate leading-tight">
+                  {activePlayer.nickname}
+                </h1>
+                <div className="flex items-center gap-1.5 text-xs text-[#9AA5B1] mt-1">
+                  <RoleIcon
+                    role={activePlayer.role}
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      activePlayer.isSub ? 'text-amber-400' : 'text-[#22C55E]'
+                    }`}
+                  />
+                  <span className="font-mono">
+                    {activePlayer.role === 'sub' ? 'SUB' : ROLE_SHORT[activePlayer.role]}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {isAdmin ? (
+              <button
+                onClick={() => openPicker('S')}
+                aria-label="Добавить героя"
+                title="Добавить героя"
+                className="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-white/8 hover:bg-white/14 text-white shrink-0"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            ) : (
+              <span
+                title="Редактирует только админ"
+                aria-label="Только просмотр"
+                className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-white/5 text-[#7A8694] shrink-0"
+              >
+                <Lock className="w-4 h-4" />
+              </span>
+            )}
+          </div>
+        </section>
+
+        {/* Horizontal Tier List S -> D */}
+        <section className="rounded-xl overflow-hidden bg-[#12161B] space-y-1 p-1">
+          {TIER_ORDER.map((tier) => {
+            const meta = TIER_META[tier];
+            const list = activePlayer.tiers[tier];
+            const isDropActive = isAdmin && dropTier === tier;
+            return (
+              <div
+                key={tier}
+                onDragOver={(e) => {
+                  if (!isAdmin) return;
+                  e.preventDefault();
+                  setDropTier(tier);
+                }}
+                onDragLeave={() => {
+                  if (dropTier === tier) setDropTier(null);
+                }}
+                onDrop={(e) => {
+                  if (!isAdmin) return;
+                  e.preventDefault();
+                  handleDropOnTier(tier);
+                }}
+                className={`flex flex-row items-stretch rounded-lg overflow-hidden transition-colors ${
+                  isDropActive ? 'bg-white/[0.06]' : 'bg-[#0E1217]'
+                }`}
+              >
+                <div
+                  className="w-11 sm:w-16 shrink-0 flex flex-col items-center justify-center gap-0.5 py-2"
+                  style={{ backgroundColor: meta.bg }}
+                >
+                  <span
+                    className="font-display text-2xl sm:text-3xl font-bold leading-none"
+                    style={{ color: meta.color }}
+                  >
+                    {meta.label}
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums text-[#9AA5B1]">
+                    {list.length}
+                  </span>
+                </div>
+
+                <div className="flex-1 p-2 sm:p-3 flex flex-wrap items-center gap-1.5 sm:gap-2 min-h-[60px]">
+                  {list.map((champId) => {
+                    const champ = getChampion(champId);
+                    if (!champ) return null;
+                    return (
+                      <div
+                        key={champId}
+                        draggable={isAdmin}
+                        onDragStart={() => {
+                          if (!isAdmin) return;
+                          setDragChamp({ id: champId, fromTier: tier });
+                        }}
+                        onDragEnd={() => {
+                          setDragChamp(null);
+                          setDropTier(null);
+                        }}
+                        className={`flex items-center gap-1.5 pl-1.5 ${
+                          isAdmin ? 'pr-1 cursor-grab active:cursor-grabbing' : 'pr-2.5'
+                        } py-1 bg-[#161B22] rounded-lg`}
+                      >
+                        <ChampionBadge champion={champ} size="xs" />
+                        <span className="text-[11px] sm:text-xs font-medium text-[#E6EAEF] whitespace-nowrap">
+                          {champ.name}
+                        </span>
+                        {isAdmin && (
+                          <div className="flex items-center">
+                            {tier !== 'S' && (
+                              <button
+                                onClick={() => moveChamp(champId, tier, -1)}
+                                aria-label="Выше"
+                                className="w-6 h-6 inline-flex items-center justify-center rounded text-[#7A8694] hover:text-[#4ADE80]"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                            )}
+                            {tier !== 'D' && (
+                              <button
+                                onClick={() => moveChamp(champId, tier, 1)}
+                                aria-label="Ниже"
+                                className="w-6 h-6 inline-flex items-center justify-center rounded text-[#7A8694] hover:text-amber-300"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              onClick={() => removeChamp(champId, tier)}
+                              aria-label="Удалить"
+                              className="w-6 h-6 inline-flex items-center justify-center rounded text-[#7A8694] hover:text-red-400"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {isAdmin && (
+                    <button
+                      onClick={() => openPicker(tier)}
+                      aria-label={`Добавить в ${tier}`}
+                      className="w-9 h-9 inline-flex items-center justify-center text-[#9AA5B1] hover:text-white bg-white/[0.04] hover:bg-white/10 rounded-lg transition-colors"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        {/* Bottom-sheet Champion Picker Modal (admin only) */}
+        {isAdmin && pickerTier && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/75 backdrop-blur-[2px]">
+            <div className="w-full max-w-2xl bg-[#12161B] rounded-t-2xl sm:rounded-2xl flex flex-col max-h-[85vh] overflow-hidden">
+              <div className="flex items-center justify-between px-4 sm:px-5 py-3 shrink-0">
+                <div className="flex items-center gap-1 p-0.5 bg-[#0B0E11] rounded-lg">
+                  {TIER_ORDER.map((t) => (
+                    <button
+                      key={t}
+                      onClick={() => setPickerTier(t)}
+                      className="w-9 h-8 text-xs font-mono font-semibold rounded-md transition-colors"
+                      style={
+                        pickerTier === t
+                          ? { backgroundColor: TIER_META[t].bg, color: TIER_META[t].color }
+                          : { color: '#7A8694' }
+                      }
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() => setPickerTier(null)}
+                  aria-label="Закрыть"
+                  className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#9AA5B1] hover:text-white hover:bg-white/8"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="px-4 sm:px-5 pb-2.5 space-y-2 shrink-0">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#7A8694] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    autoFocus
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Поиск..."
+                    className="w-full pl-9 pr-3 py-2 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+                  />
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  {(['all', 'top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
+                    <button
+                      key={r}
+                      onClick={() => setRoleFilter(r)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                        roleFilter === r
+                          ? 'bg-[#16A34A] text-white'
+                          : 'bg-[#0B0E11] text-[#9AA5B1]'
+                      }`}
+                    >
+                      {r === 'all' ? 'Все' : <RoleIcon role={r} className="w-3.5 h-3.5" />}
+                      {r !== 'all' && <span>{ROLE_SHORT[r]}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3 sm:p-4 overflow-y-auto grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {filteredCatalog.map((champ) => {
+                  const alreadyInThis = activePlayer.tiers[pickerTier].includes(champ.id);
+                  const alreadyAny = assignedIds.has(champ.id);
+                  return (
+                    <button
+                      key={champ.id}
+                      onClick={() => {
+                        if (alreadyInThis) {
+                          removeChamp(champ.id, pickerTier);
+                        } else {
+                          addChampToTier(champ.id, pickerTier);
+                        }
+                      }}
+                      className={`flex flex-col items-center gap-1.5 p-2 rounded-xl text-center transition-colors ${
+                        alreadyInThis
+                          ? 'bg-[#16A34A]/22 text-white'
+                          : alreadyAny
+                            ? 'bg-white/[0.03] text-[#9AA5B1]'
+                            : 'bg-[#0B0E11] text-[#E6EAEF] hover:bg-[#181D24]'
+                      }`}
+                    >
+                      <ChampionBadge champion={champ} size="sm" />
+                      <span className="text-[11px] font-medium truncate max-w-full">
+                        {champ.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Roster Cards Grid (borderless)
+  return (
+    <div className="space-y-6 sm:space-y-8">
+      <div className="flex items-center justify-between pb-2">
+        <div className="inline-flex items-center gap-2.5">
+          <Users className="w-5 h-5 text-[#22C55E]" />
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white">
+            Состав
+          </h1>
+        </div>
+        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[#7A8694]">
+          {!isAdmin && <Lock className="w-3.5 h-3.5" aria-label="Только просмотр" />}
+          <span>{mainRoster.length} + {subs.length}</span>
+        </div>
+      </div>
+
+      <section className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
+        {mainRoster.map((player) => (
+          <PlayerCard key={player.id} player={player} onOpen={() => onSelectPlayer(player.id)} />
+        ))}
+      </section>
+
+      <section className="space-y-3">
+        <div className="inline-flex items-center gap-2.5">
+          <RoleIcon role="sub" className="w-5 h-5 text-amber-400 shrink-0" />
+          <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white">
+            {ROLE_LABELS.sub}
+          </h2>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
+          {subs.map((player) => (
+            <PlayerCard key={player.id} player={player} onOpen={() => onSelectPlayer(player.id)} />
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function PlayerCard({ player, onOpen }: { player: PlayerProfile; onOpen: () => void }) {
+  const sHeroes = player.tiers.S.map(getChampion).filter(Boolean).slice(0, 3);
+
+  return (
+    <button
+      onClick={onOpen}
+      className="group text-left bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col justify-between gap-4 transition-colors"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <PlayerAvatar
+          playerId={player.id}
+          nickname={player.nickname}
+          isCaptain={player.isCaptain}
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl"
+          crownClassName="w-4 h-4 p-[2.5px]"
+        />
+        <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#9AA5B1]">
+          <RoleIcon
+            role={player.role}
+            className={`w-3.5 h-3.5 ${player.isSub ? 'text-amber-400' : 'text-[#22C55E]'}`}
+          />
+          {player.role === 'sub' ? 'SUB' : ROLE_SHORT[player.role]}
+        </span>
+      </div>
+
+      <h3 className="font-display text-lg sm:text-2xl font-semibold text-white tracking-wide truncate">
+        {player.nickname}
+      </h3>
+
+      {sHeroes.length > 0 && (
+        <div className="pt-1 flex items-center gap-1.5">
+          {sHeroes.map((champ) =>
+            champ ? <ChampionBadge key={champ.id} champion={champ} size="xs" /> : null
+          )}
+        </div>
+      )}
+    </button>
+  );
+}
