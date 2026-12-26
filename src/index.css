@@ -5,32 +5,31 @@
   --font-sans: "Rubik", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Rubik", ui-sans-serif, system-ui, sans-serif;
 
-  --color-obsidian: #0B0E11;
-  --color-graphite: #12161B;
-  --color-slate-surface: #181D24;
-  --color-steel: #9AA5B1;
-  --color-mantis: #16A34A;
-  --color-mantis-bright: #22C55E;
+  --color-obsidian: #111315;
+  --color-graphite: #15181C;
+  --color-slate-surface: #1A1D21;
+  --color-hairline: #262A30;
+  --color-steel: #8E95A0;
+  --color-lime-tech: #C6F02B;
+  --color-lime-hover: #D4F750;
 }
 
 @layer base {
   html {
-    background-color: #0B0E11;
-    color: #E6EAEF;
+    background-color: #111315;
+    color: #ECEFF2;
     font-family: var(--font-sans);
-    font-feature-settings: "zero" 0;
     scroll-behavior: smooth;
   }
 
   * {
-    font-feature-settings: "zero" 0;
     scrollbar-width: thin;
-    scrollbar-color: rgba(154, 165, 177, 0.25) transparent;
+    scrollbar-color: rgba(142, 149, 160, 0.25) transparent;
   }
 
   *::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
   }
 
   *::-webkit-scrollbar-track {
@@ -38,18 +37,42 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: rgba(154, 165, 177, 0.25);
-    border-radius: 3px;
+    background-color: rgba(142, 149, 160, 0.25);
+    border-radius: 0px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(154, 165, 177, 0.4);
+    background-color: rgba(198, 240, 43, 0.45);
   }
 }
 
-.tabular-nums {
+/* Tactical HUD corner ticks */
+.tac-frame {
+  position: relative;
+}
+
+.tac-frame::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  z-index: 20;
+  background:
+    linear-gradient(to right, #C6F02B 10px, transparent 10px) 0 0,
+    linear-gradient(to bottom, #C6F02B 10px, transparent 10px) 0 0,
+    linear-gradient(to left, #C6F02B 10px, transparent 10px) 100% 0,
+    linear-gradient(to bottom, #C6F02B 10px, transparent 10px) 100% 0,
+    linear-gradient(to right, #5F6670 10px, transparent 10px) 0 100%,
+    linear-gradient(to top, #5F6670 10px, transparent 10px) 0 100%,
+    linear-gradient(to left, #5F6670 10px, transparent 10px) 100% 100%,
+    linear-gradient(to top, #5F6670 10px, transparent 10px) 100% 100%;
+  background-repeat: no-repeat;
+  background-size: 10px 1px, 1px 10px;
+}
+
+.tabular-nums,
+.font-mono {
   font-variant-numeric: tabular-nums;
-  font-feature-settings: "zero" 0, "tnum" 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

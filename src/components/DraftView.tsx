@@ -3,7 +3,6 @@ import {
   ArrowLeftRight,
   Ban,
   BookmarkPlus,
-  Crosshair,
   FolderOpen,
   Map,
   RotateCcw,
@@ -245,148 +244,182 @@ export function DraftView({
     const isOurs = activeDraft.ourSide === side;
     const picks = side === 'blue' ? activeDraft.bluePicks : activeDraft.redPicks;
     const bans = side === 'blue' ? activeDraft.blueBans : activeDraft.redBans;
-    const accent = side === 'blue' ? 'text-sky-400' : 'text-red-400';
-    const activeBorder =
-      side === 'blue' ? 'bg-sky-500/20' : 'bg-red-500/20';
+    const accent = side === 'blue' ? 'text-sky-400' : 'text-rose-400';
+    const activeStyle =
+      side === 'blue'
+        ? 'bg-sky-500/12 border-sky-400/70'
+        : 'bg-rose-500/12 border-rose-400/70';
 
     return (
-      <div className="bg-[#12161B] rounded-xl p-3.5 sm:p-4 space-y-3.5">
-        <div className="flex items-center justify-between gap-2 pb-1">
+      <div className="tac-frame bg-[#15181C] border border-[#262A30] rounded-[2px]">
+        {/* Header strip */}
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[#262A30] bg-[#131619]">
           <div className="flex items-center gap-2 min-w-0">
-            <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${side === 'blue' ? 'bg-sky-500' : 'bg-red-500'}`} />
-            <h2 className="font-display text-lg font-semibold text-white tracking-wide truncate">
+            <span
+              className={`w-2 h-2 rounded-[1px] shrink-0 ${
+                side === 'blue' ? 'bg-sky-400' : 'bg-rose-400'
+              }`}
+            />
+            <h2 className="font-display text-sm font-bold uppercase tracking-[0.06em] text-[#ECEFF2] truncate">
               {!isTeamMember ? (side === 'blue' ? 'Синие' : 'Красные') : isOurs ? 'Iron Mantis' : 'OPP'}
             </h2>
+            {isTeamMember && isOurs && (
+              <span className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] px-1 py-[1px] border border-[#C6F02B]/60 text-[#C6F02B] rounded-[2px] shrink-0">
+                МЫ
+              </span>
+            )}
           </div>
-          <span className={`text-xs font-mono tabular-nums ${accent}`}>
+          <span className={`text-[11px] font-mono font-semibold tabular-nums ${accent}`}>
             {picks.filter(Boolean).length}/5
           </span>
         </div>
 
-        {/* Bans row */}
-        <div className="grid grid-cols-5 gap-1.5">
-          {bans.map((cid, idx) => {
-            const champ = getChampion(cid);
-            const active = isSelected(side, 'ban', idx);
-            return (
-              <button
-                key={idx}
-                onClick={() => selectSlot({ side, kind: 'ban', index: idx })}
-                className={`relative h-11 rounded-lg flex items-center justify-center transition-colors ${
-                  active ? activeBorder : 'bg-[#0B0E11] hover:bg-[#181D24]'
-                }`}
-              >
-                {champ ? (
-                  <>
-                    <ChampionBadge champion={champ} size="xs" muted />
-                    <span
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        clearSlot({ side, kind: 'ban', index: idx });
-                      }}
-                      className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#1C222B] text-[#9AA5B1] inline-flex items-center justify-center"
-                    >
-                      <X className="w-2.5 h-2.5" />
-                    </span>
-                  </>
-                ) : (
-                  <Ban className="w-3.5 h-3.5 text-[#525D6A]" />
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <div className="p-3 space-y-3">
+          {/* Bans row */}
+          <div className="space-y-1">
+            <div className="text-[9px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
+              Баны 1–5
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {bans.map((cid, idx) => {
+                const champ = getChampion(cid);
+                const active = isSelected(side, 'ban', idx);
+                return (
+                  <button
+                    key={idx}
+                    onClick={() => selectSlot({ side, kind: 'ban', index: idx })}
+                    title={`Бан ${idx + 1}`}
+                    className={`relative h-10 border rounded-[2px] flex items-center justify-center transition-colors ${
+                      active
+                        ? activeStyle
+                        : 'bg-[#111315] border-[#262A30] hover:border-[#3A404A]'
+                    }`}
+                  >
+                    {champ ? (
+                      <>
+                        <ChampionBadge champion={champ} size="xs" muted />
+                        <span
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            clearSlot({ side, kind: 'ban', index: idx });
+                          }}
+                          className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-[2px] bg-[#1A1D21] border border-[#3A404A] text-[#8E95A0] hover:text-[#ECEFF2] inline-flex items-center justify-center"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-[10px] font-mono text-[#5F6670] flex items-center gap-0.5">
+                        <Ban className="w-3 h-3 opacity-60" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-        {/* Picks list */}
-        <div className="space-y-1.5">
-          {LANE_ORDER.map((lane, idx) => {
-            const cid = picks[idx];
-            const champ = getChampion(cid);
-            const active = isSelected(side, 'pick', idx);
-            const pid =
-              isTeamMember && isOurs
-                ? activeDraft.ourLineup[idx] || DEFAULT_LINEUP_IDS[idx]
-                : undefined;
-            const player = pid ? playerMap[pid] : undefined;
-            const tier = player && cid ? getPlayerTierForChampion(player, cid) : null;
+          {/* Picks list */}
+          <div className="border border-[#262A30] rounded-[2px] divide-y divide-[#1E2227] bg-[#111315]">
+            {LANE_ORDER.map((lane, idx) => {
+              const cid = picks[idx];
+              const champ = getChampion(cid);
+              const active = isSelected(side, 'pick', idx);
+              const pid =
+                isTeamMember && isOurs
+                  ? activeDraft.ourLineup[idx] || DEFAULT_LINEUP_IDS[idx]
+                  : undefined;
+              const player = pid ? playerMap[pid] : undefined;
+              const tier = player && cid ? getPlayerTierForChampion(player, cid) : null;
 
-            return (
-              <div
-                key={lane}
-                className={`flex items-center gap-2 p-2 rounded-lg transition-colors ${
-                  active ? activeBorder : 'bg-[#0B0E11] hover:bg-[#161B22]'
-                }`}
-              >
-                <button
-                  onClick={() => selectSlot({ side, kind: 'pick', index: idx })}
-                  className="flex-1 flex items-center gap-2.5 min-w-0 text-left"
+              return (
+                <div
+                  key={lane}
+                  className={`flex items-center gap-2 px-2 py-2 border-l-2 transition-colors ${
+                    active
+                      ? side === 'blue'
+                        ? 'bg-sky-500/10 border-l-sky-400'
+                        : 'bg-rose-500/10 border-l-rose-400'
+                      : 'border-l-transparent hover:bg-[#1A1D21]'
+                  }`}
                 >
-                  {champ ? (
-                    <ChampionBadge champion={champ} size="sm" tier={tier || undefined} />
-                  ) : (
-                    <div className="w-9 h-9 rounded-lg bg-white/[0.04] flex items-center justify-center shrink-0">
-                      <RoleIcon role={lane} className="w-4 h-4 text-[#6B7685]" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-white truncate">
-                      {champ ? champ.name : ROLE_SHORT[lane]}
-                    </div>
-                    {player && (
-                      <div className={`text-[11px] flex items-center gap-1 truncate ${player.isSub ? 'text-amber-300' : 'text-[#22C55E]'}`}>
-                        <span className="truncate">{player.nickname}</span>
-                        {player.isCaptain && <CaptainBadge className="w-3 h-3" />}
+                  <button
+                    onClick={() => selectSlot({ side, kind: 'pick', index: idx })}
+                    className="flex-1 flex items-center gap-2 min-w-0 text-left"
+                  >
+                    <span className="font-mono text-[10px] text-[#5F6670] tabular-nums w-4 shrink-0">
+                      0{idx + 1}
+                    </span>
+                    {champ ? (
+                      <ChampionBadge champion={champ} size="sm" tier={tier || undefined} />
+                    ) : (
+                      <div className="w-9 h-9 rounded-[2px] bg-[#15181C] border border-[#262A30] flex items-center justify-center shrink-0">
+                        <RoleIcon role={lane} className="w-4 h-4 text-[#5F6670]" />
                       </div>
                     )}
-                  </div>
-                </button>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[#ECEFF2] truncate leading-tight">
+                        {champ ? champ.name : ROLE_SHORT[lane]}
+                      </div>
+                      {player && (
+                        <div
+                          className={`text-[10px] font-mono flex items-center gap-1 truncate mt-0.5 ${
+                            player.isSub ? 'text-amber-300' : 'text-[#C6F02B]'
+                          }`}
+                        >
+                          <span className="truncate">{player.nickname}</span>
+                          {player.isCaptain && <CaptainBadge className="w-3 h-3" />}
+                        </div>
+                      )}
+                    </div>
+                  </button>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  {isTeamMember && isOurs && players.some((p) => p.isSub) && (
-                    <button
-                      onClick={() => togglePlayerSub(idx)}
-                      aria-label="Замена BrasL"
-                      title="Замена BrasL"
-                      className={`w-8 h-8 inline-flex items-center justify-center rounded-md transition-colors ${
-                        player?.isSub
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-white/5 text-[#9AA5B1] hover:text-white'
-                      }`}
-                    >
-                      <ArrowLeftRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  {cid && (
-                    <button
-                      onClick={() => clearSlot({ side, kind: 'pick', index: idx })}
-                      aria-label="Очистить"
-                      className="w-8 h-8 inline-flex items-center justify-center rounded-md text-[#7A8694] hover:text-red-400 hover:bg-white/8"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isTeamMember && isOurs && players.some((p) => p.isSub) && (
+                      <button
+                        onClick={() => togglePlayerSub(idx)}
+                        aria-label="Замена"
+                        title="Замена"
+                        className={`w-7 h-7 inline-flex items-center justify-center rounded-[2px] border transition-colors ${
+                          player?.isSub
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                            : 'bg-[#15181C] border-[#262A30] text-[#8E95A0] hover:text-[#ECEFF2]'
+                        }`}
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {cid && (
+                      <button
+                        onClick={() => clearSlot({ side, kind: 'pick', index: idx })}
+                        aria-label="Очистить"
+                        className="w-7 h-7 inline-flex items-center justify-center rounded-[2px] text-[#5F6670] hover:text-rose-400 hover:bg-[#15181C]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </div>
     );
   };
 
   return (
-    <div className="space-y-5 sm:space-y-7">
-      {/* Compact Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2">
-        <div className="inline-flex items-center gap-2">
-          <Crosshair className="w-5 h-5 text-[#22C55E]" />
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white">
+    <div className="space-y-5 sm:space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3 pb-3 border-b border-[#262A30]">
+        <div className="flex items-baseline gap-2.5">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.04em] uppercase text-[#ECEFF2]">
             Драфт
           </h1>
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-0.5 p-0.5 bg-[#12161B] rounded-lg">
+          <div className="flex items-center border border-[#262A30] bg-[#111315] rounded-[2px] overflow-hidden divide-x divide-[#262A30]">
             {(['blue', 'red'] as TeamSide[]).map((side) => (
               <button
                 key={side}
@@ -394,12 +427,12 @@ export function DraftView({
                   onChangeActiveDraft({ ...activeDraft, ourSide: side });
                   setSelectedSlot({ side, kind: 'pick', index: 0 });
                 }}
-                className={`px-2.5 py-1.5 text-[11px] font-mono font-semibold rounded-md transition-colors ${
+                className={`px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-[0.06em] transition-colors ${
                   activeDraft.ourSide === side
                     ? side === 'blue'
                       ? 'bg-sky-600 text-white'
-                      : 'bg-red-600 text-white'
-                    : 'text-[#9AA5B1]'
+                      : 'bg-rose-600 text-white'
+                    : 'text-[#8E95A0] hover:text-[#ECEFF2]'
                 }`}
               >
                 {side === 'blue' ? 'BLU' : 'RED'}
@@ -411,36 +444,36 @@ export function DraftView({
             onClick={handleReset}
             aria-label="Сбросить"
             title="Сбросить"
-            className="w-9 h-9 inline-flex items-center justify-center text-[#C4CCD4] bg-white/6 hover:bg-white/12 rounded-lg"
+            className="w-8 h-8 inline-flex items-center justify-center text-[#8E95A0] hover:text-[#ECEFF2] border border-[#262A30] bg-[#15181C] hover:border-[#3A404A] rounded-[2px] transition-colors"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-3.5 h-3.5" />
           </button>
 
           <button
             onClick={() => onOpenInSandbox(activeDraft)}
-            aria-label="В песочницу"
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg whitespace-nowrap"
+            aria-label="В карту"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] whitespace-nowrap transition-colors"
           >
-            <Map className="w-4 h-4" />
+            <Map className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Карта</span>
           </button>
         </div>
       </div>
 
       {/* Mobile Segmented Switcher */}
-      <div className="xl:hidden grid grid-cols-3 gap-1 p-1 bg-[#12161B] rounded-xl">
+      <div className="xl:hidden grid grid-cols-3 border border-[#262A30] bg-[#15181C] rounded-[2px] overflow-hidden divide-x divide-[#262A30]">
         {(
           [
-            { id: 'blue', label: 'Синие', color: 'bg-sky-600/30 text-sky-300' },
-            { id: 'picker', label: 'Выбор', color: 'bg-[#16A34A]/25 text-[#4ADE80]' },
-            { id: 'red', label: 'Красные', color: 'bg-red-600/30 text-red-300' },
+            { id: 'blue', label: 'Синие', activeClass: 'bg-sky-600 text-white' },
+            { id: 'picker', label: 'Выбор', activeClass: 'bg-[#C6F02B] text-[#111315]' },
+            { id: 'red', label: 'Красные', activeClass: 'bg-rose-600 text-white' },
           ] as const
         ).map((tab) => (
           <button
             key={tab.id}
             onClick={() => setMobilePane(tab.id)}
-            className={`py-2 text-xs font-semibold rounded-lg transition-colors ${
-              mobilePane === tab.id ? tab.color : 'text-[#9AA5B1]'
+            className={`py-2 text-[11px] font-mono font-bold uppercase tracking-[0.06em] transition-colors ${
+              mobilePane === tab.id ? tab.activeClass : 'text-[#8E95A0] hover:text-[#ECEFF2]'
             }`}
           >
             {tab.label}
@@ -458,29 +491,29 @@ export function DraftView({
         <div
           className={`${
             mobilePane === 'picker' ? 'block' : 'hidden'
-          } xl:block bg-[#12161B] rounded-xl p-3.5 sm:p-4 space-y-4`}
+          } xl:block bg-[#15181C] border border-[#262A30] rounded-[2px]`}
         >
-          {/* Active Slot Chip */}
-          <div className="flex items-center justify-between gap-2 pb-1 text-xs">
-            <div className="inline-flex items-center gap-2">
+          {/* Active Slot Strip */}
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[#262A30] bg-[#131619] text-xs">
+            <div className="inline-flex items-center gap-2 font-mono">
               <span
-                className={`w-2.5 h-2.5 rounded-sm ${
-                  selectedSlot.side === 'blue' ? 'bg-sky-500' : 'bg-red-500'
+                className={`w-2 h-2 rounded-[1px] ${
+                  selectedSlot.side === 'blue' ? 'bg-sky-400' : 'bg-rose-400'
                 }`}
               />
               {selectedSlot.kind === 'ban' ? (
-                <Ban className="w-3.5 h-3.5 text-[#9AA5B1]" />
+                <Ban className="w-3.5 h-3.5 text-[#8E95A0]" />
               ) : (
-                <RoleIcon role={LANE_ORDER[selectedSlot.index]} className="w-4 h-4 text-[#22C55E]" />
+                <RoleIcon role={LANE_ORDER[selectedSlot.index]} className="w-3.5 h-3.5 text-[#C6F02B]" />
               )}
-              <span className="font-mono font-semibold text-white">
+              <span className="font-bold text-[#ECEFF2] tracking-[0.06em]">
                 {selectedSlot.kind === 'ban'
-                  ? `B${selectedSlot.index + 1}`
+                  ? `BAN 0${selectedSlot.index + 1}`
                   : ROLE_SHORT[LANE_ORDER[selectedSlot.index]]}
               </span>
             </div>
             {focusedPlayer && (
-              <span className="inline-flex items-center gap-1.5 text-[#22C55E] font-medium">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#C6F02B] font-semibold">
                 <RoleIcon role={focusedPlayer.role} className="w-3.5 h-3.5" />
                 {focusedPlayer.nickname}
                 {focusedPlayer.isCaptain && <CaptainBadge className="w-3 h-3" />}
@@ -488,109 +521,113 @@ export function DraftView({
             )}
           </div>
 
-          {/* Player Tier Recommendations */}
-          {focusedPlayer && recommended.length > 0 && (
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {recommended.map(({ id, tier, taken }) => {
-                const champ = getChampion(id);
-                if (!champ) return null;
-                return (
+          <div className="p-3.5 space-y-3.5">
+            {/* Player Tier Recommendations */}
+            {focusedPlayer && recommended.length > 0 && (
+              <div className="flex gap-1.5 overflow-x-auto pb-1 border-b border-[#1E2227]">
+                {recommended.map(({ id, tier, taken }) => {
+                  const champ = getChampion(id);
+                  if (!champ) return null;
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => assignChampion(id)}
+                      className={`flex flex-col items-center gap-1 p-1.5 border rounded-[2px] shrink-0 w-[62px] transition-colors ${
+                        taken
+                          ? 'opacity-35 bg-[#111315] border-[#1E2227]'
+                          : 'bg-[#111315] border-[#262A30] hover:border-[#3A404A] hover:bg-[#1A1D21]'
+                      }`}
+                    >
+                      <ChampionBadge champion={champ} size="sm" tier={tier} muted={taken} />
+                      <span
+                        className="text-[10px] font-medium truncate max-w-full"
+                        style={{ color: taken ? '#5F6670' : TIER_META[tier].color }}
+                      >
+                        {champ.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Search & Role Filter */}
+            <div className="space-y-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#5F6670] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Поиск чемпиона..."
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-[#111315] border border-[#262A30] rounded-[2px] text-[#ECEFF2] placeholder:text-[#5F6670] focus:outline-none focus:border-[#C6F02B]"
+                />
+              </div>
+
+              <div className="flex gap-1 overflow-x-auto pb-0.5">
+                {(['all', 'top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
                   <button
-                    key={id}
-                    onClick={() => assignChampion(id)}
-                    className={`flex flex-col items-center gap-1 p-1.5 rounded-lg shrink-0 w-[62px] transition-colors ${
-                      taken
-                        ? 'opacity-35 bg-[#0B0E11]'
-                        : 'bg-[#0B0E11] hover:bg-[#181D24]'
+                    key={r}
+                    onClick={() => setRoleFilter(r)}
+                    className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-mono uppercase tracking-[0.05em] border rounded-[2px] transition-colors whitespace-nowrap shrink-0 ${
+                      roleFilter === r
+                        ? 'bg-[#C6F02B] border-[#C6F02B] text-[#111315] font-bold'
+                        : 'bg-[#111315] border-[#262A30] text-[#8E95A0] hover:text-[#ECEFF2]'
                     }`}
                   >
-                    <ChampionBadge champion={champ} size="sm" tier={tier} muted={taken} />
-                    <span
-                      className="text-[10px] font-medium truncate max-w-full"
-                      style={{ color: taken ? '#6B7685' : TIER_META[tier].color }}
-                    >
-                      {champ.name}
-                    </span>
+                    {r === 'all' ? 'Все' : <RoleIcon role={r} className="w-3.5 h-3.5" />}
                   </button>
-                );
-              })}
-            </div>
-          )}
+                ))}
+              </div>
 
-          {/* Search & Role Icon Filter */}
-          <div className="space-y-2 pt-1">
-            <div className="relative">
-              <Search className="w-4 h-4 text-[#7A8694] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Поиск..."
-                className="w-full pl-9 pr-3 py-2 text-xs bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-              />
+              <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 max-h-[300px] overflow-y-auto pr-0.5">
+                {filteredChampions.map((champ) => {
+                  const taken = usedIds.has(champ.id);
+                  const tier = focusedPlayer ? getPlayerTierForChampion(focusedPlayer, champ.id) : null;
+                  return (
+                    <button
+                      key={champ.id}
+                      onClick={() => assignChampion(champ.id)}
+                      className={`flex flex-col items-center gap-1 p-1.5 border rounded-[2px] transition-colors ${
+                        taken
+                          ? 'opacity-30 bg-[#111315] border-[#1E2227]'
+                          : 'bg-[#111315] border-[#262A30] hover:border-[#3A404A] hover:bg-[#1A1D21]'
+                      }`}
+                    >
+                      <ChampionBadge champion={champ} size="sm" tier={tier || undefined} muted={taken} />
+                      <span className="text-[10px] font-medium text-[#ECEFF2] truncate max-w-full">
+                        {champ.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="flex gap-1 overflow-x-auto pb-0.5">
-              {(['all', 'top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
+            {/* Save Bar (team members only) */}
+            {isTeamMember && (
+              <div className="pt-2.5 border-t border-[#262A30] flex items-center gap-2">
+                <input
+                  maxLength={80}
+                  value={activeDraft.name}
+                  onChange={(e) => onChangeActiveDraft({ ...activeDraft, name: e.target.value })}
+                  placeholder="Название заготовки..."
+                  className="flex-1 min-w-0 px-3 py-2 text-xs bg-[#111315] border border-[#262A30] rounded-[2px] text-[#ECEFF2] placeholder:text-[#5F6670] focus:outline-none focus:border-[#C6F02B]"
+                />
                 <button
-                  key={r}
-                  onClick={() => setRoleFilter(r)}
-                  className={`inline-flex items-center justify-center gap-1 px-2.5 py-2 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                    roleFilter === r
-                      ? 'bg-[#16A34A] text-white'
-                      : 'bg-[#0B0E11] text-[#9AA5B1]'
+                  onClick={handleSave}
+                  aria-label="Сохранить"
+                  className={`px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-[0.06em] rounded-[2px] inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                    saveNotice
+                      ? 'bg-[#D4F750] text-[#111315]'
+                      : 'bg-[#C6F02B] hover:bg-[#D4F750] text-[#111315]'
                   }`}
                 >
-                  {r === 'all' ? 'Все' : <RoleIcon role={r} className="w-3.5 h-3.5" />}
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{saveNotice ? 'OK' : 'Сохранить'}</span>
                 </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 max-h-[290px] overflow-y-auto pr-0.5">
-              {filteredChampions.map((champ) => {
-                const taken = usedIds.has(champ.id);
-                const tier = focusedPlayer ? getPlayerTierForChampion(focusedPlayer, champ.id) : null;
-                return (
-                  <button
-                    key={champ.id}
-                    onClick={() => assignChampion(champ.id)}
-                    className={`flex flex-col items-center gap-1 p-1.5 rounded-lg transition-colors ${
-                      taken
-                        ? 'opacity-30 bg-[#0B0E11]'
-                        : 'bg-[#0B0E11] hover:bg-[#181D24]'
-                    }`}
-                  >
-                    <ChampionBadge champion={champ} size="sm" tier={tier || undefined} muted={taken} />
-                    <span className="text-[10px] font-medium text-[#E6EAEF] truncate max-w-full">
-                      {champ.name}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+              </div>
+            )}
           </div>
-
-          {/* Save Bar (team members only) */}
-          {isTeamMember && (
-            <div className="pt-2 flex items-center gap-2">
-              <input
-                maxLength={80}
-                value={activeDraft.name}
-                onChange={(e) => onChangeActiveDraft({ ...activeDraft, name: e.target.value })}
-                placeholder="Название..."
-                className="flex-1 min-w-0 px-3 py-2 text-xs bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-              />
-              <button
-                onClick={handleSave}
-                aria-label="Сохранить"
-                className={`px-3.5 py-2 text-xs font-semibold text-white rounded-lg inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-                  saveNotice ? 'bg-emerald-500' : 'bg-[#16A34A] hover:bg-[#15803D]'
-                }`}
-              >
-                <BookmarkPlus className="w-4 h-4" />
-                <span className="hidden sm:inline">{saveNotice ? 'OK' : 'Сохранить'}</span>
-              </button>
-            </div>
-          )}
         </div>
 
         <div className={`${mobilePane === 'red' ? 'block' : 'hidden'} xl:block`}>
@@ -600,115 +637,125 @@ export function DraftView({
 
       {/* Saved Team Presets (team members only) */}
       {isTeamMember && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between pb-1">
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between pb-2 border-b border-[#262A30]">
             <div className="inline-flex items-center gap-2">
-              <FolderOpen className="w-4 h-4 text-[#22C55E]" />
-              <h2 className="font-display text-xl font-semibold text-white tracking-wide">
+              <h2 className="font-display text-sm sm:text-base font-bold uppercase tracking-[0.08em] text-[#ECEFF2]">
                 Заготовки
               </h2>
+              <span className="text-xs font-mono tabular-nums text-[#5F6670]">
+                [{drafts.length}]
+              </span>
             </div>
-            <span className="text-xs font-mono tabular-nums text-[#7A8694]">{drafts.length}</span>
           </div>
 
           {drafts.length === 0 ? (
-            <div className="bg-[#12161B] rounded-xl px-4 py-6 text-center text-xs text-[#7A8694]">
+            <div className="bg-[#15181C] border border-[#262A30] rounded-[2px] px-4 py-6 text-center text-xs text-[#8E95A0]">
               Пока нет сохранённых драфтов команды
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {drafts.map((preset) => (
-            <div
-              key={preset.id}
-              className="bg-[#12161B] rounded-xl p-3.5 sm:p-4 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      preset.ourSide === 'blue' ? 'bg-sky-500' : 'bg-red-500'
-                    }`}
-                  />
-                  <h3 className="font-display text-base sm:text-lg font-semibold text-white truncate">
-                    {preset.name}
-                  </h3>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    onClick={() =>
-                      onChangeActiveDraft({
-                        id: preset.id,
-                        name: preset.name,
-                        note: preset.note,
-                        ourSide: preset.ourSide,
-                        blueBans: [...preset.blueBans],
-                        redBans: [...preset.redBans],
-                        bluePicks: [...preset.bluePicks],
-                        redPicks: [...preset.redPicks],
-                        ourLineup: [...preset.ourLineup],
-                      })
-                    }
-                    aria-label="Загрузить"
-                    title="Загрузить"
-                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-white/6 hover:bg-white/12 text-[#E6EAEF]"
-                  >
-                    <FolderOpen className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() =>
-                      onOpenInSandbox({
-                        id: preset.id,
-                        name: preset.name,
-                        note: preset.note,
-                        ourSide: preset.ourSide,
-                        blueBans: [...preset.blueBans],
-                        redBans: [...preset.redBans],
-                        bluePicks: [...preset.bluePicks],
-                        redPicks: [...preset.redPicks],
-                        ourLineup: [...preset.ourLineup],
-                      })
-                    }
-                    aria-label="В песочницу"
-                    title="В песочницу"
-                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white"
-                  >
-                    <Map className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => onDeletePreset(preset.id)}
-                    aria-label="Удалить"
-                    title="Удалить"
-                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#7A8694] hover:text-red-400 hover:bg-white/8"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+              {drafts.map((preset, idx) => (
+                <div
+                  key={preset.id}
+                  className="bg-[#15181C] border border-[#262A30] rounded-[2px] p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-[10px] text-[#5F6670] tabular-nums shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <span
+                        className={`w-2 h-2 rounded-[1px] shrink-0 ${
+                          preset.ourSide === 'blue' ? 'bg-sky-400' : 'bg-rose-400'
+                        }`}
+                      />
+                      <h3 className="font-display text-base font-bold text-[#ECEFF2] truncate">
+                        {preset.name}
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={() =>
+                          onChangeActiveDraft({
+                            id: preset.id,
+                            name: preset.name,
+                            note: preset.note,
+                            ourSide: preset.ourSide,
+                            blueBans: [...preset.blueBans],
+                            redBans: [...preset.redBans],
+                            bluePicks: [...preset.bluePicks],
+                            redPicks: [...preset.redPicks],
+                            ourLineup: [...preset.ourLineup],
+                          })
+                        }
+                        aria-label="Загрузить"
+                        title="Загрузить"
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#111315] hover:border-[#3A404A] text-[#ECEFF2]"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() =>
+                          onOpenInSandbox({
+                            id: preset.id,
+                            name: preset.name,
+                            note: preset.note,
+                            ourSide: preset.ourSide,
+                            blueBans: [...preset.blueBans],
+                            redBans: [...preset.redBans],
+                            bluePicks: [...preset.bluePicks],
+                            redPicks: [...preset.redPicks],
+                            ourLineup: [...preset.ourLineup],
+                          })
+                        }
+                        aria-label="В карту"
+                        title="В карту"
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] bg-[#C6F02B] hover:bg-[#D4F750] text-[#111315]"
+                      >
+                        <Map className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => onDeletePreset(preset.id)}
+                        aria-label="Удалить"
+                        title="Удалить"
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#111315] text-[#5F6670] hover:text-rose-400 hover:border-rose-500/40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1 overflow-x-auto">
-                <div className="flex items-center gap-1">
-                  {preset.bluePicks.map((cid, i) => {
-                    const c = getChampion(cid);
-                    return c ? (
-                      <ChampionBadge key={`b-${i}`} champion={c} size="xs" />
-                    ) : (
-                      <div key={`b-${i}`} className="w-7 h-7 rounded-md bg-white/6" />
-                    );
-                  })}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1E2227] overflow-x-auto">
+                    <div className="flex items-center gap-1">
+                      {preset.bluePicks.map((cid, i) => {
+                        const c = getChampion(cid);
+                        return c ? (
+                          <ChampionBadge key={`b-${i}`} champion={c} size="xs" />
+                        ) : (
+                          <div
+                            key={`b-${i}`}
+                            className="w-7 h-7 rounded-[2px] bg-[#111315] border border-[#262A30]"
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {preset.redPicks.map((cid, i) => {
+                        const c = getChampion(cid);
+                        return c ? (
+                          <ChampionBadge key={`r-${i}`} champion={c} size="xs" />
+                        ) : (
+                          <div
+                            key={`r-${i}`}
+                            className="w-7 h-7 rounded-[2px] bg-[#111315] border border-[#262A30]"
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1">
-                  {preset.redPicks.map((cid, i) => {
-                    const c = getChampion(cid);
-                    return c ? (
-                      <ChampionBadge key={`r-${i}`} champion={c} size="xs" />
-                    ) : (
-                      <div key={`r-${i}`} className="w-7 h-7 rounded-md bg-white/6" />
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          ))}
+              ))}
             </div>
           )}
         </section>

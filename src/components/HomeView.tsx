@@ -1,25 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Calendar,
-  CalendarClock,
+  ChevronRight,
   Crosshair,
   Edit3,
   Lock,
-  Map,
-  Swords,
   Target,
   Trophy,
-  Users,
   X,
 } from 'lucide-react';
-import type { EventCategory, EventInfo, NavTab, PlayerProfile } from '../types';
+import { getChampion } from '../data/champions';
+import { computePlayerStats } from '../lib/stats';
+import type {
+  EventCategory,
+  EventInfo,
+  MatchResultRecord,
+  NavTab,
+  PlayerProfile,
+} from '../types';
 import {
   EVENT_CATEGORY_LABELS,
-  HERO_BANNER_URL,
   ROLE_SHORT,
   TEAM_EMBLEM_URL,
 } from '../types';
-import { PlayerAvatar } from './PlayerAvatar';
+import { ChampionBadge } from './ChampionBadge';
+import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
 import { RoleIcon } from './RoleIcon';
 
 interface HomeViewProps {
@@ -27,6 +31,7 @@ interface HomeViewProps {
   onSaveEvent: (next: EventInfo) => void;
   isAdmin: boolean;
   players: PlayerProfile[];
+  matches: MatchResultRecord[];
   lobbiesCount?: number;
   matchesCount?: number;
   draftsCount: number;
@@ -93,15 +98,12 @@ export function HomeView({
   onSaveEvent,
   isAdmin,
   players,
-  lobbiesCount = 0,
-  matchesCount = 0,
-  draftsCount,
+  matches,
   onNavigate,
   onOpenPlayer,
   showGames = false,
 }: HomeViewProps) {
   const [now, setNow] = useState(Date.now());
-  const [heroImgError, setHeroImgError] = useState(false);
   const [crestError, setCrestError] = useState(false);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<EventInfo>(event);
@@ -122,7 +124,6 @@ export function HomeView({
   const countdown = useMemo(() => formatCountdown(event.scheduledAt, now), [event.scheduledAt, now]);
   const eventCategory = normalizeEditableCategory(event.category);
   const categoryMeta = getCategoryMeta(eventCategory);
-  const CategoryIcon = categoryMeta.Icon;
   const showEventOpponent =
     (eventCategory === 'scrim' || eventCategory === 'tournament') && Boolean(event.opponent?.trim());
 
@@ -142,6 +143,14 @@ export function HomeView({
 
   const mainRoster = players.filter((p) => !p.isSub);
 
+  const playerStatsMap = useMemo(() => {
+    const map: Record<string, ReturnType<typeof computePlayerStats>> = {};
+    for (const p of mainRoster) {
+      map[p.id] = computePlayerStats(p.id, matches);
+    }
+    return map;
+  }, [mainRoster, matches]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
@@ -160,30 +169,26 @@ export function HomeView({
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      {/* Compact Hero: Next Event */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#12161B] min-h-[270px] sm:min-h-[340px] flex flex-col justify-between">
-        {!heroImgError ? (
-          <img
-            src={HERO_BANNER_URL}
-            alt="Арена Iron Mantis"
-            referrerPolicy="no-referrer"
-            onError={() => setHeroImgError(true)}
-            className="absolute inset-0 w-full h-full object-cover object-center opacity-65"
-          />
-        ) : (
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_75%_25%,rgba(22,163,74,0.22),transparent_55%)]" />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0B0E11] via-[#0B0E11]/88 to-[#0B0E11]/50" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0B0E11] via-transparent to-[#0B0E11]/50" />
-
-        {/* Top Row: Label + Category + Admin Edit/Lock */}
-        <div className="relative z-10 flex items-center justify-between gap-3 px-4 sm:px-8 pt-4 sm:pt-6">
-          <div className="flex items-center gap-2.5 text-xs text-[#C4CCD4] min-w-0">
-            <CategoryIcon className="w-5 h-5 text-[#22C55E] shrink-0" />
-            <span className="truncate font-medium">Ближайшее событие</span>
-            <span aria-hidden="true" className="text-white/25">·</span>
-            <span className="font-mono text-[#4ADE80] shrink-0">{categoryMeta.label}</span>
+    <div className="space-y-6 sm:space-y-7">
+      {/* Matchday Hero — flat tactical steel frame with corner ticks, zero gradient fog */}
+      <section className="tac-frame bg-[#15181C] border border-[#262A30] rounded-[2px]">
+        {/* Header bar */}
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 border-b border-[#262A30] bg-[#131619]">
+          <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.08em] text-[#8E95A0] min-w-0">
+            <span className="text-[#5F6670]">00</span>
+            <span aria-hidden="true" className="text-[#262A30]">/</span>
+            <span className="truncate">Ближайшее событие</span>
+            <span aria-hidden="true" className="text-[#262A30]">·</span>
+            <span
+              className={`font-semibold shrink-0 inline-flex items-center gap-1.5 ${
+                countdown.expired ? 'text-[#C6F02B]' : 'text-[#ECEFF2]'
+              }`}
+            >
+              {countdown.expired && (
+                <span className="w-1.5 h-1.5 bg-[#C6F02B] rounded-none shrink-0" />
+              )}
+              {categoryMeta.label}
+            </span>
           </div>
 
           {isAdmin ? (
@@ -191,245 +196,248 @@ export function HomeView({
               onClick={() => setEditing(true)}
               aria-label="Изменить событие"
               title="Изменить событие"
-              className="w-9 h-9 sm:w-auto sm:px-3 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#E6EAEF] bg-white/10 hover:bg-white/16 rounded-lg transition-colors shrink-0"
+              className="h-7 px-2.5 inline-flex items-center justify-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.06em] text-[#ECEFF2] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] rounded-[2px] transition-colors shrink-0"
             >
-              <Edit3 className="w-3.5 h-3.5" />
+              <Edit3 className="w-3 h-3" />
               <span className="hidden sm:inline">Изменить</span>
             </button>
           ) : (
             <span
               title="Редактирует только админ"
               aria-label="Только просмотр"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-white/5 text-[#7A8694] shrink-0"
+              className="text-[#5F6670] shrink-0"
             >
               <Lock className="w-3.5 h-3.5" />
             </span>
           )}
         </div>
 
-        {/* Center Event Info */}
-        <div className="relative z-10 px-4 sm:px-8 py-5 sm:py-8 grid lg:grid-cols-[1.4fr_auto] gap-5 sm:gap-8 items-end">
-          <div className="space-y-4">
-            <div className="flex items-start sm:items-center gap-3.5 sm:gap-5">
-              <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-[#181D24] shrink-0 flex items-center justify-center">
-                {!crestError ? (
-                  <img
-                    src={TEAM_EMBLEM_URL}
-                    alt="Iron Mantis"
-                    referrerPolicy="no-referrer"
-                    onError={() => setCrestError(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span className="font-display text-lg font-bold text-[#22C55E]">IM</span>
-                )}
-              </div>
-
-              <div className="min-w-0 space-y-1">
-                <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-wide text-white leading-tight break-words">
-                  {event.title}
-                </h1>
-                {event.details && (
-                  <p className="text-xs sm:text-sm text-[#C4CCD4] line-clamp-2">
-                    {event.details}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Meta icons */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-sm text-[#C4CCD4]">
-              <span className="inline-flex items-center gap-1.5 tabular-nums">
-                <Calendar className="w-3.5 h-3.5 text-[#22C55E]" />
-                {formattedDate}
-              </span>
-              {showEventOpponent && (
-                <span className="inline-flex items-center gap-1.5 text-[#E6EAEF]">
-                  <Swords className="w-3.5 h-3.5 text-[#22C55E]" />
-                  vs {event.opponent}
+        {/* Body */}
+        <div className="px-4 sm:px-6 py-5 sm:py-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-7">
+          {/* Left: Clean framed emblem + compact title + tight metadata */}
+          <div className="flex items-start gap-4 min-w-0 max-w-2xl">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-[2px] border border-[#323740] bg-[#111315] shrink-0 flex items-center justify-center overflow-hidden">
+              {!crestError ? (
+                <img
+                  src={TEAM_EMBLEM_URL}
+                  alt="Iron Mantis"
+                  referrerPolicy="no-referrer"
+                  onError={() => setCrestError(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span className="font-display text-lg font-bold tracking-wider text-[#C6F02B]">
+                  IM
                 </span>
               )}
             </div>
 
-            {/* Action buttons (Draft & Map visible strictly to team players, captain, and admin) */}
+            <div className="min-w-0 space-y-1.5">
+              <h1 className="font-display text-xl sm:text-[28px] font-bold tracking-[0.015em] text-[#ECEFF2] leading-tight break-words text-balance">
+                {event.title}
+              </h1>
+
+              {/* Tight single-line metadata */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono text-[#8E95A0] tabular-nums">
+                <span className="text-[#D4D8DD]">{formattedDate}</span>
+                {showEventOpponent && (
+                  <>
+                    <span className="text-[#3A404A]">·</span>
+                    <span className="text-[#ECEFF2]">
+                      <span className="text-[#8E95A0]">vs </span>
+                      <span className="font-semibold">{event.opponent}</span>
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {event.details && (
+                <p className="text-xs text-[#8E95A0] leading-relaxed max-w-xl pt-0.5">
+                  {event.details}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Tight monospace countdown plaque + weighted CTA pair */}
+          <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
+            <div className="border border-[#262A30] bg-[#111315] rounded-[2px] px-3.5 py-2.5 flex flex-col items-center lg:items-end gap-1">
+              <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.12em]">
+                {countdown.expired ? (
+                  <>
+                    <span className="w-1.5 h-1.5 bg-[#C6F02B] rounded-none" />
+                    <span className="text-[#C6F02B] font-semibold">LIVE</span>
+                  </>
+                ) : (
+                  <span className="text-[#5F6670]">ДО НАЧАЛА · МСК</span>
+                )}
+              </div>
+              <div className="font-mono text-xl sm:text-2xl font-semibold tracking-[0.06em] text-[#ECEFF2] tabular-nums leading-none whitespace-nowrap">
+                <span>{countdown.days}</span>
+                <span className="text-[#5F6670] mx-1">:</span>
+                <span>{countdown.hours}</span>
+                <span className="text-[#5F6670] mx-1">:</span>
+                <span>{countdown.minutes}</span>
+                <span className="text-[#5F6670] mx-1">:</span>
+                <span className={countdown.expired ? 'text-[#C6F02B]' : 'text-[#ECEFF2]'}>
+                  {countdown.seconds}
+                </span>
+              </div>
+            </div>
+
             {showGames && (
-              <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
                 <button
                   onClick={() => onNavigate('draft')}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-xl transition-colors whitespace-nowrap"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center px-5 py-2 text-xs font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] transition-colors whitespace-nowrap"
                 >
-                  <Crosshair className="w-4 h-4" />
                   Драфт
                 </button>
                 <button
                   onClick={() => onNavigate('sandbox')}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-[#E6EAEF] bg-white/10 hover:bg-white/16 rounded-xl transition-colors whitespace-nowrap"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center px-5 py-2 text-xs font-mono font-semibold uppercase tracking-[0.08em] text-[#ECEFF2] bg-transparent border border-[#3A404A] hover:border-[#ECEFF2] rounded-[2px] transition-colors whitespace-nowrap"
                 >
-                  <Map className="w-4 h-4" />
                   Карта
                 </button>
               </div>
             )}
           </div>
-
-          {/* Countdown */}
-          <div className="w-full lg:w-auto bg-[#0B0E11]/80 backdrop-blur-sm rounded-xl px-4 py-3 sm:p-5">
-            <div className="grid grid-cols-4 gap-3 sm:gap-5 font-mono tabular-nums text-center">
-              {[
-                { value: countdown.days, label: 'Д' },
-                { value: countdown.hours, label: 'Ч' },
-                { value: countdown.minutes, label: 'М' },
-                { value: countdown.seconds, label: 'С' },
-              ].map((cell) => (
-                <div key={cell.label} className="min-w-[40px]">
-                  <div className="text-xl sm:text-3xl font-semibold text-white leading-none">
-                    {cell.value}
-                  </div>
-                  <div className="text-[10px] text-[#7A8694] mt-1">{cell.label}</div>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       </section>
 
-      {/* Roster Grid */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between px-4 sm:px-8">
-          <div className="inline-flex items-center gap-2.5">
-            <Users className="w-5 h-5 text-[#22C55E] shrink-0" />
-            <h2 className="font-display text-lg sm:text-xl font-semibold tracking-wide text-white">
-              Состав
+      {/* Main Roster — dense tactical rows with slot numbers, role-framed avatars, KDA & S-tier pool */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between px-0.5">
+          <div className="flex items-center gap-2">
+            <h2 className="font-display text-sm sm:text-base font-bold tracking-[0.08em] uppercase text-[#ECEFF2]">
+              Основной состав
             </h2>
+            <span className="font-mono text-[11px] text-[#5F6670] tabular-nums">
+              [{mainRoster.length}]
+            </span>
           </div>
           <button
             onClick={() => onNavigate('roster')}
-            className="text-xs font-mono text-[#22C55E] hover:text-[#4ADE80]"
+            className="text-[11px] font-mono uppercase tracking-[0.06em] text-[#8E95A0] hover:text-[#C6F02B] transition-colors tabular-nums inline-flex items-center gap-1"
           >
-            {players.length} →
+            Все {players.length}
+            <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
-          {mainRoster.map((player) => (
-            <button
-              key={player.id}
-              onClick={() => onOpenPlayer(player.id)}
-              className="group bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-4 flex flex-col items-start gap-2.5 transition-colors"
-            >
-              <div className="w-full flex items-center justify-between gap-2">
-                <PlayerAvatar
-                  playerId={player.id}
-                  nickname={player.nickname}
-                  isCaptain={player.isCaptain}
-                  className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl"
-                  crownClassName="w-3.5 h-3.5 p-[2px]"
-                />
-                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#9AA5B1]">
-                  <RoleIcon role={player.role} className="w-3.5 h-3.5 text-[#22C55E]" />
-                  {player.role === 'sub' ? 'SUB' : ROLE_SHORT[player.role]}
+        <div className="border border-[#262A30] bg-[#15181C] rounded-[2px] divide-y divide-[#1E2227]">
+          {/* Table column labels (desktop) */}
+          <div className="hidden sm:grid sm:grid-cols-[2.25rem_1fr_7rem_7.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
+            <span>#</span>
+            <span>Игрок / Роль</span>
+            <span className="text-right">KDA / Игры</span>
+            <span className="text-right">Пул S</span>
+            <span />
+          </div>
+
+          {mainRoster.map((player, idx) => {
+            const st = playerStatsMap[player.id];
+            const roleColor = ROLE_FRAME_COLORS[player.role] || ROLE_FRAME_COLORS.sub;
+            const sHeroes = player.tiers.S.map(getChampion).filter(Boolean).slice(0, 3);
+            const hasGames = Boolean(st && st.games > 0);
+            return (
+              <button
+                key={player.id}
+                onClick={() => onOpenPlayer(player.id)}
+                className="group w-full grid grid-cols-[1.75rem_1fr_auto_1rem] sm:grid-cols-[2.25rem_1fr_7rem_7.5rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-2.5 text-left hover:bg-[#1A1D21] transition-colors"
+              >
+                <span className="font-mono text-[11px] text-[#5F6670] tabular-nums">
+                  {String(idx + 1).padStart(2, '0')}
                 </span>
-              </div>
-              <div className="font-display text-base sm:text-lg font-semibold text-white tracking-wide truncate w-full text-left">
-                {player.nickname}
-              </div>
-            </button>
-          ))}
+
+                <div className="flex items-center gap-3 min-w-0">
+                  <PlayerAvatar
+                    playerId={player.id}
+                    nickname={player.nickname}
+                    role={player.role}
+                    isCaptain={player.isCaptain}
+                    className="w-9 h-9 rounded-[2px]"
+                    crownClassName="w-3 h-3 p-[1.5px]"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-display text-[15px] font-bold text-[#ECEFF2] tracking-[0.015em] truncate group-hover:text-[#C6F02B] transition-colors">
+                        {player.nickname}
+                      </span>
+                      {player.isCaptain && (
+                        <span className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] px-1 py-[1px] border border-[#C6F02B]/60 text-[#C6F02B] rounded-[2px] shrink-0">
+                          КАП
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#8E95A0] mt-0.5">
+                      <RoleIcon role={player.role} className="w-3 h-3 shrink-0" />
+                      <span style={{ color: roleColor }} className="font-semibold">
+                        {player.role === 'sub' ? 'SUB' : ROLE_SHORT[player.role]}
+                      </span>
+                      <span className="text-[#262A30]">·</span>
+                      <span className="text-[#5F6670] uppercase tracking-[0.06em]">
+                        Основа
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-right font-mono tabular-nums shrink-0">
+                  <div
+                    className={`text-xs font-semibold leading-tight ${
+                      hasGames ? 'text-[#ECEFF2]' : 'text-[#5F6670]'
+                    }`}
+                  >
+                    {hasGames ? st.kda.toFixed(2) : '—'}
+                  </div>
+                  <div className="text-[10px] text-[#5F6670] leading-tight mt-0.5">
+                    {hasGames ? `${st.games} ${st.games === 1 ? 'игра' : 'игр'}` : '0 игр'}
+                  </div>
+                </div>
+
+                <div className="hidden sm:flex items-center justify-end gap-1">
+                  {sHeroes.length > 0 ? (
+                    sHeroes.map((champ) =>
+                      champ ? (
+                        <ChampionBadge key={champ.id} champion={champ} size="xs" />
+                      ) : null
+                    )
+                  ) : (
+                    <span className="text-[10px] font-mono text-[#5F6670]">—</span>
+                  )}
+                </div>
+
+                <ChevronRight className="w-3.5 h-3.5 text-[#5F6670] group-hover:text-[#C6F02B] transition-colors justify-self-end" />
+              </button>
+            );
+          })}
         </div>
-      </section>
-
-      {/* Quick Icon Tiles */}
-      <section
-        className={`grid gap-2.5 sm:gap-4 ${
-          showGames ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'
-        }`}
-      >
-        <button
-          onClick={() => onNavigate('roster')}
-          className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
-        >
-          <Users className="w-5 h-5 text-[#22C55E] shrink-0" />
-          <div className="text-center sm:text-left">
-            <div className="text-xs sm:text-sm font-semibold text-white">Состав</div>
-            <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">{players.length}</div>
-          </div>
-        </button>
-
-        <button
-          onClick={() => onNavigate('matches')}
-          className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
-        >
-          <Trophy className="w-5 h-5 text-[#22C55E] shrink-0" />
-          <div className="text-center sm:text-left">
-            <div className="text-xs sm:text-sm font-semibold text-white">Матчи</div>
-            <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">{matchesCount}</div>
-          </div>
-        </button>
-
-        {showGames && (
-          <button
-            onClick={() => onNavigate('lobbies')}
-            className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
-          >
-            <CalendarClock className="w-5 h-5 text-[#22C55E] shrink-0" />
-            <div className="text-center sm:text-left">
-              <div className="text-xs sm:text-sm font-semibold text-white">Игры</div>
-              <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">{lobbiesCount}</div>
-            </div>
-          </button>
-        )}
-
-        <button
-          onClick={() => onNavigate('draft')}
-          className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
-        >
-          <Crosshair className="w-5 h-5 text-[#22C55E] shrink-0" />
-          <div className="text-center sm:text-left">
-            <div className="text-xs sm:text-sm font-semibold text-white">Драфт</div>
-            <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">
-              {showGames ? draftsCount : '5×5'}
-            </div>
-          </div>
-        </button>
-
-        <button
-          onClick={() => onNavigate('sandbox')}
-          className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
-        >
-          <Map className="w-5 h-5 text-[#22C55E] shrink-0" />
-          <div className="text-center sm:text-left">
-            <div className="text-xs sm:text-sm font-semibold text-white">Карта</div>
-            <div className="text-[11px] font-mono text-[#7A8694]">5×5</div>
-          </div>
-        </button>
       </section>
 
       {/* Admin-only Edit Event Modal */}
       {isAdmin && editing && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/75 backdrop-blur-[2px]">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/80">
           <form
             onSubmit={handleSubmit}
-            className="w-full max-w-md bg-[#12161B] rounded-t-2xl sm:rounded-2xl p-5 space-y-3.5 max-h-[90vh] overflow-y-auto"
+            className="tac-frame w-full max-w-md bg-[#15181C] border border-[#262A30] rounded-t-[2px] sm:rounded-[2px] p-5 space-y-4 max-h-[90vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between pb-2">
-              <div className="inline-flex items-center gap-2">
-                <CalendarClock className="w-4 h-4 text-[#22C55E]" />
-                <h3 className="font-display text-lg font-semibold text-white tracking-wide">
-                  Ближайшее событие
-                </h3>
-              </div>
+            <div className="flex items-center justify-between pb-3 border-b border-[#262A30]">
+              <h3 className="font-display text-base font-bold uppercase tracking-[0.06em] text-[#ECEFF2]">
+                Ближайшее событие
+              </h3>
               <button
                 type="button"
                 onClick={() => setEditing(false)}
                 aria-label="Закрыть"
-                className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#9AA5B1] hover:text-white hover:bg-white/8"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-[#ECEFF2] hover:bg-[#1A1D21]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
-              {CATEGORY_OPTIONS.map(({ id, label, Icon }) => {
+            <div className="grid grid-cols-3 border border-[#262A30] rounded-[2px] overflow-hidden divide-x divide-[#262A30]">
+              {CATEGORY_OPTIONS.map(({ id, label }) => {
                 const active = normalizeEditableCategory(form.category) === id;
                 return (
                   <button
@@ -442,33 +450,36 @@ export function HomeView({
                         opponent: id === 'rank' ? '' : form.opponent || '',
                       })
                     }
-                    className={`flex items-center justify-center gap-1.5 px-2 py-2.5 rounded-lg text-xs font-medium transition-colors ${
+                    className={`py-2.5 text-xs font-mono font-semibold uppercase tracking-[0.05em] transition-colors ${
                       active
-                        ? 'bg-[#16A34A]/22 text-[#4ADE80]'
-                        : 'bg-[#0B0E11] text-[#9AA5B1] hover:text-white'
+                        ? 'bg-[#C6F02B] text-[#111315]'
+                        : 'bg-[#111315] text-[#8E95A0] hover:text-[#ECEFF2]'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{label}</span>
+                    {label}
                   </button>
                 );
               })}
             </div>
 
-            <div className="space-y-1">
-              <label className="block text-[11px] text-[#9AA5B1]">Название</label>
+            <div className="space-y-1.5">
+              <label className="block text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                Название
+              </label>
               <input
                 required
                 maxLength={100}
                 placeholder="Название события"
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
-                className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+                className="w-full px-3 py-2.5 text-sm bg-[#111315] border border-[#262A30] rounded-[2px] text-[#ECEFF2] placeholder:text-[#5F6670] focus:outline-none focus:border-[#C6F02B]"
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="block text-[11px] text-[#9AA5B1]">Дата и время (МСК)</label>
+            <div className="space-y-1.5">
+              <label className="block text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                Дата и время (МСК)
+              </label>
               <input
                 type="datetime-local"
                 required
@@ -479,46 +490,50 @@ export function HomeView({
                     setForm({ ...form, scheduledAt: iso });
                   }
                 }}
-                className="w-full px-3 py-2.5 text-xs bg-[#0B0E11] rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+                className="w-full px-3 py-2.5 text-xs font-mono bg-[#111315] border border-[#262A30] rounded-[2px] text-[#ECEFF2] focus:outline-none focus:border-[#C6F02B]"
               />
             </div>
 
             {(form.category === 'scrim' || form.category === 'tournament') && (
-              <div className="space-y-1">
-                <label className="block text-[11px] text-[#9AA5B1]">Соперник</label>
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                  Соперник
+                </label>
                 <input
                   maxLength={80}
                   placeholder="Название команды соперника"
                   value={form.opponent || ''}
                   onChange={(e) => setForm({ ...form, opponent: e.target.value })}
-                  className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+                  className="w-full px-3 py-2.5 text-sm bg-[#111315] border border-[#262A30] rounded-[2px] text-[#ECEFF2] placeholder:text-[#5F6670] focus:outline-none focus:border-[#C6F02B]"
                 />
               </div>
             )}
 
-            <div className="space-y-1">
-              <label className="block text-[11px] text-[#9AA5B1]">Описание</label>
+            <div className="space-y-1.5">
+              <label className="block text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                Описание
+              </label>
               <textarea
                 maxLength={300}
                 rows={3}
                 placeholder="Описание события"
                 value={form.details || ''}
                 onChange={(e) => setForm({ ...form, details: e.target.value })}
-                className="w-full px-3 py-2 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E] resize-none"
+                className="w-full px-3 py-2 text-sm bg-[#111315] border border-[#262A30] rounded-[2px] text-[#ECEFF2] placeholder:text-[#5F6670] focus:outline-none focus:border-[#C6F02B] resize-none"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#262A30]">
               <button
                 type="button"
                 onClick={() => setEditing(false)}
-                className="px-4 py-2.5 text-xs font-medium text-[#C4CCD4] hover:text-white rounded-lg"
+                className="px-4 py-2 text-xs font-medium text-[#8E95A0] hover:text-[#ECEFF2] rounded-[2px]"
               >
                 Отмена
               </button>
               <button
                 type="submit"
-                className="px-5 py-2.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg"
+                className="px-5 py-2 text-xs font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px]"
               >
                 Сохранить
               </button>

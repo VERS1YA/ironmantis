@@ -211,21 +211,21 @@ export function TelegramAuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-sm bg-[#12161B] rounded-2xl p-5 space-y-4 shadow-2xl">
-        <div className="flex items-start justify-between gap-2">
+      <div className="tac-frame w-full max-w-sm bg-[#15181C] border border-[#262A30] rounded-[2px] p-5 space-y-4">
+        <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#262A30]">
           <div className="space-y-1">
-            <h3 className="font-display text-lg font-semibold text-white inline-flex items-center gap-2">
-              <TelegramIcon className="w-5 h-5 shrink-0" />
+            <h3 className="font-display text-base font-bold uppercase tracking-[0.04em] text-[#ECEFF2] inline-flex items-center gap-2">
+              <TelegramIcon className="w-4 h-4 shrink-0" />
               Авторизация в Telegram
             </h3>
-            <p className="text-xs text-[#9AA5B1] leading-relaxed">
+            <p className="text-xs text-[#8E95A0] leading-relaxed">
               {user
-                ? 'Выберите свой профиль и подтвердите в Telegram — после этого реакции (👍/🤔/👎) автоматически отметят вас и вашу роль.'
+                ? 'Выберите свой профиль и подтвердите в Telegram — после этого реакции автоматически отметят вас и вашу роль.'
                 : 'Подтвердите вход в боте — сайт автоматически определит ваш профиль и роль.'}
             </p>
           </div>
@@ -233,38 +233,35 @@ export function TelegramAuthModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть"
-            className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#9AA5B1] hover:text-white hover:bg-white/8 shrink-0"
+            className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-[#ECEFF2] hover:bg-[#1A1D21] shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {!tgConfigured ? (
-          <div className="bg-amber-500/12 rounded-xl px-3.5 py-3 text-xs text-amber-200 leading-relaxed">
+          <div className="bg-amber-500/12 border border-amber-500/35 rounded-[2px] px-3.5 py-3 text-xs text-amber-200 leading-relaxed">
             Telegram-бот сейчас не подключён. Проверьте настройки интеграции бота.
           </div>
         ) : justLinkedProfile ? (
-          <div className="bg-[#16A34A]/18 rounded-xl p-4 space-y-3 text-center">
-            <div className="w-10 h-10 mx-auto rounded-full bg-[#16A34A]/30 flex items-center justify-center">
-              <Check className="w-5 h-5 text-[#4ADE80]" />
+          <div className="bg-[#C6F02B]/10 border border-[#C6F02B]/40 rounded-[2px] p-4 space-y-3 text-center">
+            <div className="w-10 h-10 mx-auto rounded-[2px] bg-[#C6F02B] flex items-center justify-center">
+              <Check className="w-5 h-5 text-[#111315]" />
             </div>
             <div className="space-y-1">
-              <div className="text-sm font-semibold text-white">Авторизация выполнена!</div>
-              <div className="text-xs text-[#86EFAC]">
-                Вы вошли как{' '}
-                <b className="text-white">
-                  [{getRoleLabel(justLinkedProfile.role)}] {justLinkedProfile.nickname}
-                </b>
+              <div className="text-sm font-semibold text-[#ECEFF2]">Авторизация выполнена!</div>
+              <div className="text-xs text-[#E5FA8E] font-mono">
+                [{getRoleLabel(justLinkedProfile.role)}] {justLinkedProfile.nickname}
               </div>
             </div>
           </div>
         ) : user ? (
           <>
             {myTelegramLink && !authCode?.ok && (
-              <div className="bg-[#16A34A]/16 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-[#86EFAC]">
-                <Check className="w-4 h-4 shrink-0" />
+              <div className="bg-[#C6F02B]/10 border border-[#C6F02B]/35 rounded-[2px] px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-[#E5FA8E]">
+                <Check className="w-4 h-4 text-[#C6F02B] shrink-0" />
                 <span>
-                  Сейчас привязан: <b className="text-white">{myTelegramLink.nickname}</b> (
+                  Сейчас привязан: <b className="text-[#ECEFF2]">{myTelegramLink.nickname}</b> (
                   {getRoleLabel(myTelegramLink.role)})
                   {myTelegramLink.tgName && myTelegramLink.tgName !== myTelegramLink.nickname
                     ? ` · TG: ${myTelegramLink.tgName}`
@@ -273,7 +270,7 @@ export function TelegramAuthModal({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
               {players.map((p) => {
                 const roleKey: LobbyRole = p.isSub ? 'sub' : p.role;
                 const active = selectedPlayerId === p.id;
@@ -283,24 +280,25 @@ export function TelegramAuthModal({
                     type="button"
                     disabled={loading}
                     onClick={() => handleSelectProfile(p)}
-                    className={`p-2.5 rounded-xl flex items-center gap-2.5 text-left transition-colors ${
+                    className={`p-2 rounded-[2px] border flex items-center gap-2 text-left transition-colors ${
                       active
-                        ? 'bg-[#16A34A]/24 ring-1 ring-[#22C55E]/60'
-                        : 'bg-[#0B0E11] hover:bg-[#181D24]'
+                        ? 'bg-[#C6F02B]/12 border-[#C6F02B]'
+                        : 'bg-[#111315] border-[#262A30] hover:bg-[#1A1D21]'
                     }`}
                   >
                     <PlayerAvatar
                       playerId={p.id}
                       nickname={p.nickname}
+                      role={p.role}
                       isCaptain={p.isCaptain}
-                      className="w-8 h-8 rounded-lg shrink-0"
+                      className="w-8 h-8 rounded-[2px] shrink-0"
                       crownClassName="w-3 h-3 p-[1.5px]"
                     />
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-white truncate">
+                      <div className="text-xs font-semibold text-[#ECEFF2] truncate">
                         {p.nickname}
                       </div>
-                      <div className="text-[10px] font-mono text-[#22C55E]">
+                      <div className="text-[10px] font-mono text-[#C6F02B]">
                         {getRoleLabel(roleKey)}
                       </div>
                     </div>
@@ -310,25 +308,25 @@ export function TelegramAuthModal({
             </div>
 
             {errorText && (
-              <div className="bg-red-950/60 rounded-xl px-3.5 py-2.5 text-xs text-red-200">
+              <div className="bg-rose-950/60 border border-rose-500/35 rounded-[2px] px-3.5 py-2.5 text-xs text-rose-200">
                 {errorText}
               </div>
             )}
 
             {loading && (
-              <div className="py-2 flex items-center justify-center gap-2 text-xs text-[#9AA5B1]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#2AABEE]" />
+              <div className="py-2 flex items-center justify-center gap-2 text-xs text-[#8E95A0]">
+                <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
                 Создаю одноразовую ссылку…
               </div>
             )}
 
             {!loading && authCode?.ok && authCode.deepLink && (
-              <div className="bg-[#0B0E11] rounded-xl p-3.5 space-y-2.5">
+              <div className="bg-[#111315] border border-[#262A30] rounded-[2px] p-3.5 space-y-2.5">
                 <a
                   href={authCode.deepLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full py-2.5 px-3 rounded-xl bg-[#2AABEE] hover:bg-[#229ED9] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  className="w-full py-2.5 px-3 rounded-[2px] bg-[#2AABEE] hover:bg-[#229ED9] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                 >
                   <TelegramIcon className="w-4 h-4 shrink-0" />
                   Открыть @{authCode.botUsername} и нажать Start
@@ -339,31 +337,31 @@ export function TelegramAuthModal({
                   <button
                     type="button"
                     onClick={() => handleCopyCommand(authCode.command!)}
-                    className="w-full py-2 px-3 rounded-lg bg-[#12161B] hover:bg-[#181D24] text-[11px] font-mono text-[#C4CCD4] inline-flex items-center justify-between gap-2 transition-colors"
+                    className="w-full py-2 px-3 rounded-[2px] bg-[#15181C] border border-[#262A30] hover:border-[#3A404A] text-[11px] font-mono text-[#D4D8DD] inline-flex items-center justify-between gap-2 transition-colors"
                   >
                     <span className="truncate">{authCode.command}</span>
                     {copiedCmd ? (
-                      <Check className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+                      <Check className="w-3.5 h-3.5 text-[#C6F02B] shrink-0" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5 text-[#7A8694] shrink-0" />
+                      <Copy className="w-3.5 h-3.5 text-[#5F6670] shrink-0" />
                     )}
                   </button>
                 )}
 
-                <div className="flex items-center justify-center gap-2 text-[11px] text-[#9AA5B1]">
-                  <Loader2 className="w-3 h-3 animate-spin text-[#2AABEE]" />
+                <div className="flex items-center justify-center gap-2 text-[11px] text-[#8E95A0]">
+                  <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
                   Ожидаю подтверждения в Telegram…
                 </div>
               </div>
             )}
           </>
         ) : activeProfile && !changingRole && !needsReauth ? (
-          <div className="space-y-3">
-            <div className="bg-[#16A34A]/16 rounded-xl px-3.5 py-3 flex items-center gap-2.5 text-xs text-[#86EFAC]">
-              <Check className="w-4 h-4 shrink-0" />
+          <div className="space-y-2.5">
+            <div className="bg-[#C6F02B]/10 border border-[#C6F02B]/35 rounded-[2px] px-3.5 py-3 flex items-center gap-2.5 text-xs text-[#E5FA8E]">
+              <Check className="w-4 h-4 text-[#C6F02B] shrink-0" />
               <span>
                 Вы вошли как{' '}
-                <b className="text-white">
+                <b className="text-[#ECEFF2]">
                   [{getRoleLabel(activeProfile.role)}] {activeProfile.nickname}
                 </b>
                 {activeProfile.tgName && activeProfile.tgName !== activeProfile.nickname
@@ -378,7 +376,7 @@ export function TelegramAuthModal({
                 setChangingRole(true);
                 void startStandaloneSession();
               }}
-              className="w-full py-2.5 px-3 rounded-xl bg-[#2AABEE]/18 hover:bg-[#2AABEE]/28 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-2.5 px-3 rounded-[2px] border border-sky-500/40 bg-sky-500/12 hover:bg-sky-500/20 text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               Сменить роль в Telegram
@@ -390,7 +388,7 @@ export function TelegramAuthModal({
                 onClearTelegramSession();
                 onClose();
               }}
-              className="w-full py-2 px-3 rounded-xl bg-white/[0.04] hover:bg-red-500/15 text-[#9AA5B1] hover:text-red-300 text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-2 px-3 rounded-[2px] border border-[#262A30] bg-[#111315] hover:border-rose-500/40 hover:bg-rose-500/10 text-[#8E95A0] hover:text-rose-400 text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               Выйти на этом устройстве
@@ -402,7 +400,7 @@ export function TelegramAuthModal({
                 onClose();
                 onSignInGoogle();
               }}
-              className="w-full py-2.5 px-3 rounded-xl bg-[#1A2028] hover:bg-[#222A34] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-2.5 px-3 rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[#ECEFF2] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
             >
               <GoogleIcon className="w-4 h-4 shrink-0" />
               Также связать с Google
@@ -411,19 +409,19 @@ export function TelegramAuthModal({
         ) : (
           <div className="space-y-3">
             {needsReauth && !errorText && (
-              <div className="bg-amber-500/12 rounded-xl px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
+              <div className="bg-amber-500/12 border border-amber-500/35 rounded-[2px] px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
                 Подтвердите вход в Telegram, чтобы редактировать свой тирлист.
               </div>
             )}
             {errorText && (
-              <div className="bg-red-950/60 rounded-xl px-3.5 py-2.5 text-xs text-red-200">
+              <div className="bg-rose-950/60 border border-rose-500/35 rounded-[2px] px-3.5 py-2.5 text-xs text-rose-200">
                 {errorText}
               </div>
             )}
 
             {loading && (
-              <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#9AA5B1]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#2AABEE]" />
+              <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#8E95A0]">
+                <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
                 Создаю ссылку для входа…
               </div>
             )}
@@ -432,7 +430,7 @@ export function TelegramAuthModal({
               <button
                 type="button"
                 onClick={() => void startStandaloneSession()}
-                className="w-full py-2.5 px-3 rounded-xl bg-[#2AABEE] hover:bg-[#229ED9] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                className="w-full py-2.5 px-3 rounded-[2px] bg-[#2AABEE] hover:bg-[#229ED9] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Создать новую ссылку
@@ -440,12 +438,12 @@ export function TelegramAuthModal({
             )}
 
             {!loading && loginSession?.ok && loginSession.deepLink && loginStatus !== 'expired' && (
-              <div className="bg-[#0B0E11] rounded-xl p-3.5 space-y-2.5">
+              <div className="bg-[#111315] border border-[#262A30] rounded-[2px] p-3.5 space-y-2.5">
                 <a
                   href={loginSession.deepLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full py-2.5 px-3 rounded-xl bg-[#2AABEE] hover:bg-[#229ED9] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  className="w-full py-2.5 px-3 rounded-[2px] bg-[#2AABEE] hover:bg-[#229ED9] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                 >
                   <TelegramIcon className="w-4 h-4 shrink-0" />
                   Открыть @{loginSession.botUsername || botUsername || 'ironmantis_bot'} и нажать Start
@@ -456,19 +454,19 @@ export function TelegramAuthModal({
                   <button
                     type="button"
                     onClick={() => handleCopyCommand(loginSession.command!)}
-                    className="w-full py-2 px-3 rounded-lg bg-[#12161B] hover:bg-[#181D24] text-[11px] font-mono text-[#C4CCD4] inline-flex items-center justify-between gap-2 transition-colors"
+                    className="w-full py-2 px-3 rounded-[2px] bg-[#15181C] border border-[#262A30] hover:border-[#3A404A] text-[11px] font-mono text-[#D4D8DD] inline-flex items-center justify-between gap-2 transition-colors"
                   >
                     <span className="truncate">{loginSession.command}</span>
                     {copiedCmd ? (
-                      <Check className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+                      <Check className="w-3.5 h-3.5 text-[#C6F02B] shrink-0" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5 text-[#7A8694] shrink-0" />
+                      <Copy className="w-3.5 h-3.5 text-[#5F6670] shrink-0" />
                     )}
                   </button>
                 )}
 
-                <div className="flex items-center justify-center gap-2 text-[11px] text-[#9AA5B1]">
-                  <Loader2 className="w-3 h-3 animate-spin text-[#2AABEE]" />
+                <div className="flex items-center justify-center gap-2 text-[11px] text-[#8E95A0]">
+                  <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
                   {loginStatus === 'awaiting_role'
                     ? 'Выберите свою роль в боте…'
                     : 'Ожидаю подтверждения в Telegram…'}
@@ -482,7 +480,7 @@ export function TelegramAuthModal({
                 onClose();
                 onSignInGoogle();
               }}
-              className="w-full py-2.5 px-3 rounded-xl bg-[#1A2028] hover:bg-[#222A34] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-2.5 px-3 rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[#ECEFF2] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
             >
               <GoogleIcon className="w-4 h-4 shrink-0" />
               Войти через Google
@@ -490,11 +488,11 @@ export function TelegramAuthModal({
           </div>
         )}
 
-        <div className="flex justify-end pt-1">
+        <div className="flex justify-end pt-2 border-t border-[#262A30]">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-medium text-[#C4CCD4] hover:text-white rounded-lg"
+            className="px-4 py-1.5 text-xs font-medium text-[#D4D8DD] hover:text-[#ECEFF2] rounded-[2px]"
           >
             {justLinkedProfile ? 'Готово' : 'Закрыть'}
           </button>

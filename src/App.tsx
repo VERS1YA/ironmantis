@@ -809,40 +809,39 @@ function AppShell() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0B0E11] text-[#E6EAEF] flex flex-col">
+    <div className="min-h-screen bg-[#111315] text-[#ECEFF2] flex flex-col">
       {/* Compact Top Bar */}
-      <header className="sticky top-0 z-30 h-14 sm:h-16 bg-[#0B0E11]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 h-14 bg-[#111315]/95 backdrop-blur-sm border-b border-[#262A30]">
         <div className="max-w-[1360px] mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               onClick={() => setDrawerOpen(true)}
               aria-label="Открыть меню"
-              className="w-10 h-10 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-[#C4CCD4] hover:text-white hover:bg-white/8 transition-colors"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-white hover:bg-[#1A1D21] transition-colors"
             >
               <Menu className="w-5 h-5" />
             </button>
             <button
               onClick={() => handleNavigate('home')}
-              className="font-display text-lg sm:text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0"
+              className="font-display text-sm sm:text-base font-extrabold tracking-[0.16em] uppercase text-[#ECEFF2] whitespace-nowrap shrink-0 inline-flex items-center gap-2"
             >
-              Iron Mantis
+              <span>Iron Mantis</span>
             </button>
           </div>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
-            {visibleNavItems.map(({ id, label, Icon }) => {
+          <nav className="hidden md:flex items-center gap-7 text-[13px] font-medium h-full">
+            {visibleNavItems.map(({ id, label }) => {
               const active = activeTab === id;
               return (
                 <button
                   key={id}
                   onClick={() => handleNavigate(id)}
-                  className={`inline-flex items-center gap-2 py-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  className={`h-full inline-flex items-center whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                     active
-                      ? 'text-white border-[#22C55E]'
-                      : 'text-[#9AA5B1] border-transparent hover:text-white'
+                      ? 'text-white border-[#C6F02B]'
+                      : 'text-[#8E95A0] border-transparent hover:text-[#ECEFF2]'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${active ? 'text-[#22C55E]' : ''}`} />
                   {label}
                 </button>
               );
@@ -872,10 +871,10 @@ function AppShell() {
                   user?.email ||
                   'Мой профиль'
                 }
-                className="w-10 h-10 sm:w-auto sm:h-9 sm:px-3 inline-flex items-center justify-center gap-2 text-xs font-medium text-[#E6EAEF] bg-white/8 hover:bg-white/14 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="w-9 h-9 sm:w-auto sm:h-8 sm:px-3 inline-flex items-center justify-center gap-2 text-xs font-medium text-[#ECEFF2] border border-[#2E333B] bg-[#15181C] hover:border-[#4A525E] hover:bg-[#1A1D21] rounded-[2px] transition-colors whitespace-nowrap shrink-0"
               >
-                <UserCircle2 className="w-5 h-5 sm:w-4 sm:h-4 text-[#22C55E]" />
-                <span className="hidden sm:inline max-w-[120px] truncate">
+                <UserCircle2 className="w-4 h-4 text-[#C6F02B]" />
+                <span className="hidden sm:inline max-w-[120px] truncate font-mono text-[11px]">
                   {myTelegramLink?.nickname || user?.displayName?.split(' ')[0] || 'Профиль'}
                 </span>
               </button>
@@ -884,7 +883,7 @@ function AppShell() {
                 onClick={handleSignIn}
                 aria-label="Войти через Google"
                 title="Войти"
-                className="w-10 h-10 sm:w-auto sm:h-9 sm:px-3.5 inline-flex items-center justify-center gap-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="w-9 h-9 sm:w-auto sm:h-8 sm:px-3.5 inline-flex items-center justify-center gap-2 text-xs font-bold text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] transition-colors whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-4 h-4" />
                 <span className="hidden sm:inline">Войти</span>
@@ -897,7 +896,7 @@ function AppShell() {
       <button
         onClick={() => setDrawerOpen(true)}
         aria-label="Открыть меню"
-        className={`fixed left-0 top-1/2 -translate-y-1/2 z-30 hidden lg:flex items-center justify-center w-6 h-16 rounded-r-lg bg-[#12161B] hover:bg-[#181D24] text-[#9AA5B1] hover:text-[#22C55E] transition-all ${
+        className={`fixed left-0 top-1/2 -translate-y-1/2 z-30 hidden lg:flex items-center justify-center w-6 h-14 border border-l-0 border-[#262A30] rounded-r-[2px] bg-[#15181C] hover:bg-[#1A1D21] text-[#8E95A0] hover:text-[#C6F02B] transition-all ${
           drawerOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'
         }`}
       >
@@ -951,6 +950,7 @@ function AppShell() {
             onSaveEvent={handleSaveEvent}
             isAdmin={isAdmin}
             players={players}
+            matches={matches}
             lobbiesCount={lobbies.length}
             matchesCount={matches.length}
             draftsCount={drafts.length}
@@ -1028,9 +1028,6 @@ function AppShell() {
           <SandboxView
             drafts={canAccessTeamData ? drafts : []}
             activeDraft={activeDraft}
-            tactics={canAccessTeamData ? tactics : []}
-            onSaveTactic={handleSaveTactic}
-            onDeleteTactic={handleDeleteTactic}
             initialDraftToLoad={sandboxDraftToLoad}
             onClearInitialDraft={handleClearInitialDraft}
             isTeamMember={canAccessTeamData}
@@ -1040,7 +1037,7 @@ function AppShell() {
 
       <nav
         aria-label="Мобильная навигация"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] bg-[#0E1217]/95 backdrop-blur-md border-t border-white/6 grid grid-cols-4"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] bg-[#111315]/95 backdrop-blur-sm border-t border-[#262A30] grid grid-cols-4"
       >
         {BOTTOM_NAV_ITEMS.map(({ id, label, Icon }) => {
           const active = activeTab === id;
@@ -1050,28 +1047,32 @@ function AppShell() {
               onClick={() => handleNavigate(id)}
               aria-label={label}
               aria-current={active ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                active ? 'text-[#22C55E]' : 'text-[#83909E] hover:text-white'
+              className={`relative flex flex-col items-center justify-center gap-1 transition-colors ${
+                active ? 'text-white' : 'text-[#6F7782] hover:text-[#ECEFF2]'
               }`}
             >
-              <Icon className="w-5 h-5" />
+              {active && (
+                <span className="absolute top-0 inset-x-5 h-[2px] bg-[#C6F02B]" />
+              )}
+              <Icon className={`w-[18px] h-[18px] ${active ? 'text-[#C6F02B]' : ''}`} />
               <span className="text-[10px] font-medium leading-none">{label}</span>
             </button>
           );
         })}
       </nav>
 
-      <footer className="hidden md:block py-5 mt-auto">
-        <div className="max-w-[1360px] mx-auto px-6 flex items-center justify-between text-xs text-[#6B7685]">
-          <span>Iron Mantis</span>
-          <div className="flex items-center gap-4">
-            {visibleNavItems.map(({ id, label, Icon }) => (
+      <footer className="hidden md:block py-4 mt-auto border-t border-[#262A30]">
+        <div className="max-w-[1360px] mx-auto px-6 flex items-center justify-between text-xs text-[#5F6670]">
+          <span className="font-display tracking-[0.14em] uppercase text-[#8E95A0] font-semibold">
+            Iron Mantis
+          </span>
+          <div className="flex items-center gap-6">
+            {visibleNavItems.map(({ id, label }) => (
               <button
                 key={id}
                 onClick={() => handleNavigate(id)}
-                className="inline-flex items-center gap-1.5 hover:text-[#C4CCD4] transition-colors"
+                className="hover:text-[#ECEFF2] transition-colors whitespace-nowrap"
               >
-                <Icon className="w-3.5 h-3.5" />
                 {label}
               </button>
             ))}

@@ -28,17 +28,17 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#0B0E11] text-[#E6EAEF] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-[#12161B] rounded-xl p-6 space-y-4">
-            <h1 className="font-display text-2xl font-semibold tracking-wide text-white">
+        <div className="min-h-screen bg-[#111315] text-[#ECEFF2] flex items-center justify-center p-6">
+          <div className="tac-frame max-w-md w-full bg-[#15181C] border border-[#262A30] rounded-[2px] p-6 space-y-4">
+            <h1 className="font-display text-xl font-bold uppercase tracking-[0.04em] text-[#ECEFF2]">
               Ошибка загрузки раздела
             </h1>
-            <p className="text-sm text-[#9AA5B1] break-words">
+            <p className="text-sm text-[#8E95A0] break-words">
               {this.state.message}
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-sm font-medium bg-[#16A34A] text-white rounded-lg hover:bg-[#15803D] transition-colors"
+              className="px-4 py-2 text-xs font-mono font-bold uppercase tracking-[0.08em] bg-[#C6F02B] text-[#111315] rounded-[2px] hover:bg-[#D4F750] transition-colors"
             >
               Перезагрузить страницу
             </button>

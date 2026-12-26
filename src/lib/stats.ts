@@ -27,44 +27,61 @@ export function computePlayerStats(
   let sumTurretDamage = 0;
 
   for (const match of matches) {
-    const entry = match.playerStats?.find((s) => s.playerId === playerId);
-    if (!entry) continue;
-    games += 1;
-    if (match.result === 'win') wins += 1;
-    else losses += 1;
+    const gamesToCount =
+      Array.isArray(match.maps) && match.maps.length > 0
+        ? match.maps.map((m) => ({
+            result: m.result,
+            duration: m.duration,
+            playerStats: m.playerStats,
+          }))
+        : [
+            {
+              result: match.result,
+              duration: match.duration,
+              playerStats: match.playerStats,
+            },
+          ];
 
-    if (entry.medal === 'MVP') mvpCount += 1;
-    if (entry.medal === 'SVP') svpCount += 1;
-    if (entry.grade === 'S') sGradeCount += 1;
-    if (entry.grade === 'A') aGradeCount += 1;
+    for (const game of gamesToCount) {
+      const entry = game.playerStats?.find((s) => s.playerId === playerId);
+      if (!entry) continue;
+      games += 1;
+      if (game.result === 'win') wins += 1;
+      else losses += 1;
 
-    const durMin = parseDurationSeconds(match.duration) / 60;
-    const gpm =
-      entry.goldPerMin > 0
-        ? entry.goldPerMin
-        : durMin > 0 && entry.gold
-        ? entry.gold / durMin
-        : 0;
-    const dpm =
-      entry.damagePerMin > 0
-        ? entry.damagePerMin
-        : durMin > 0 && entry.damageDealt
-        ? entry.damageDealt / durMin
-        : 0;
-    const dtpm =
-      entry.damageTakenPerMin > 0
-        ? entry.damageTakenPerMin
-        : durMin > 0 && entry.damageTaken
-        ? entry.damageTaken / durMin
-        : 0;
+      if (entry.medal === 'MVP') mvpCount += 1;
+      if (entry.medal === 'SVP') svpCount += 1;
+      if (entry.grade === 'S') sGradeCount += 1;
+      if (entry.grade === 'A') aGradeCount += 1;
 
-    totalKills += Number(entry.kills) || 0;
-    totalDeaths += Number(entry.deaths) || 0;
-    totalAssists += Number(entry.assists) || 0;
-    sumGoldPerMin += Number(gpm) || 0;
-    sumDamagePerMin += Number(dpm) || 0;
-    sumDamageTakenPerMin += Number(dtpm) || 0;
-    sumTurretDamage += Number(entry.turretDamage) || 0;
+      const durMin = parseDurationSeconds(game.duration) / 60;
+      const gpm =
+        entry.goldPerMin > 0
+          ? entry.goldPerMin
+          : durMin > 0 && entry.gold
+          ? entry.gold / durMin
+          : 0;
+      const dpm =
+        entry.damagePerMin > 0
+          ? entry.damagePerMin
+          : durMin > 0 && entry.damageDealt
+          ? entry.damageDealt / durMin
+          : 0;
+      const dtpm =
+        entry.damageTakenPerMin > 0
+          ? entry.damageTakenPerMin
+          : durMin > 0 && entry.damageTaken
+          ? entry.damageTaken / durMin
+          : 0;
+
+      totalKills += Number(entry.kills) || 0;
+      totalDeaths += Number(entry.deaths) || 0;
+      totalAssists += Number(entry.assists) || 0;
+      sumGoldPerMin += Number(gpm) || 0;
+      sumDamagePerMin += Number(dpm) || 0;
+      sumDamageTakenPerMin += Number(dtpm) || 0;
+      sumTurretDamage += Number(entry.turretDamage) || 0;
+    }
   }
 
   const kda = games === 0 ? 0 : (totalKills + totalAssists) / Math.max(1, totalDeaths);

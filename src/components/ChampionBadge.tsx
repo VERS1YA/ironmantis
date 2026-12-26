@@ -12,10 +12,10 @@ interface ChampionBadgeProps {
 }
 
 const SIZE_CLASSES: Record<NonNullable<ChampionBadgeProps['size']>, string> = {
-  xs: 'w-7 h-7 text-[10px] rounded-md',
-  sm: 'w-9 h-9 text-xs rounded-lg',
-  md: 'w-11 h-11 text-sm rounded-lg',
-  lg: 'w-14 h-14 text-base rounded-xl',
+  xs: 'w-7 h-7 text-[10px] rounded-[2px]',
+  sm: 'w-9 h-9 text-xs rounded-[2px]',
+  md: 'w-11 h-11 text-sm rounded-[2px]',
+  lg: 'w-14 h-14 text-base rounded-[2px]',
 };
 
 export function ChampionBadge({
@@ -35,12 +35,12 @@ export function ChampionBadge({
 
   return (
     <div
-      className={`relative inline-flex items-center justify-center shrink-0 font-display font-semibold tracking-wide select-none ${SIZE_CLASSES[size]} ${
+      className={`relative inline-flex items-center justify-center shrink-0 font-display font-semibold tracking-wide select-none border border-[#262A30] ${SIZE_CLASSES[size]} ${
         muted ? 'opacity-45 grayscale' : ''
       } ${className}`}
       style={{
-        backgroundColor: showImg ? '#0B0E11' : `${champion.color}30`,
-        color: '#F8FAFC',
+        backgroundColor: showImg ? '#111315' : `${champion.color}30`,
+        color: '#ECEFF2',
       }}
       title={`${champion.name} (${champion.nameEn})`}
     >
@@ -61,10 +61,10 @@ export function ChampionBadge({
       </div>
       {tier && (
         <span
-          className="absolute -bottom-1 -right-1 z-10 text-[9px] font-mono font-semibold leading-none px-1 py-0.5 rounded-sm shadow-sm"
+          className="absolute -bottom-1 -right-1 z-10 text-[9px] font-mono font-bold leading-none px-1 py-0.5 rounded-[2px] border border-[#262A30]"
           style={{
             color: TIER_META[tier].color,
-            backgroundColor: '#0B0E11',
+            backgroundColor: '#111315',
           }}
         >
           {tier}

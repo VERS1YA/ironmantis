@@ -12,6 +12,7 @@ import type {
   EventInfo,
   LaneRole,
   MatchGrade,
+  MatchMapRecord,
   MatchMedal,
   MatchResultRecord,
   PlayerMatchStat,
@@ -377,6 +378,110 @@ function clampNonNegInt(raw: unknown, max = 500000): number {
 
 const VALID_LANE_ROLES = new Set<LaneRole>(['top', 'jungle', 'mid', 'adc', 'sup']);
 
+function sanitizePlayerMatchStats(rawStats: unknown, durMin: number): PlayerMatchStat[] {
+  const statsOut: PlayerMatchStat[] = [];
+  const seenPlayers = new Set<string>();
+  if (!Array.isArray(rawStats)) return statsOut;
+  for (const item of rawStats) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    const pid = typeof s.playerId === 'string' ? s.playerId.trim() : '';
+    if (!KNOWN_ROSTER.some((p) => p.id === pid) || seenPlayers.has(pid)) continue;
+    seenPlayers.add(pid);
+    const roleVal =
+      typeof s.role === 'string' && VALID_LANE_ROLES.has(s.role as LaneRole)
+        ? (s.role as LaneRole)
+        : undefined;
+    const champRaw = typeof s.championId === 'string' ? s.championId.trim().toLowerCase() : '';
+    const championId = CHAMP_ID_RE.test(champRaw) ? champRaw : undefined;
+    const medal =
+      typeof s.medal === 'string' && VALID_MEDALS.has(s.medal as MatchMedal)
+        ? (s.medal as MatchMedal)
+        : 'none';
+    const grade =
+      typeof s.grade === 'string' && VALID_GRADES.has(s.grade as MatchGrade)
+        ? (s.grade as MatchGrade)
+        : 'none';
+
+    const hasGoldTotal = s.gold !== undefined;
+    const hasDmgTotal = s.damageDealt !== undefined;
+    const hasTakenTotal = s.damageTaken !== undefined;
+    const gold = hasGoldTotal ? clampNonNegInt(s.gold, 250000) : undefined;
+    const damageDealt = hasDmgTotal ? clampNonNegInt(s.damageDealt, 500000) : undefined;
+    const damageTaken = hasTakenTotal ? clampNonNegInt(s.damageTaken, 500000) : undefined;
+
+    const goldPerMin =
+      gold !== undefined && durMin > 0
+        ? clampNonNegInt(gold / durMin, 5000)
+        : clampNonNegInt(s.goldPerMin, 5000);
+    const damagePerMin =
+      damageDealt !== undefined && durMin > 0
+        ? clampNonNegInt(damageDealt / durMin, 20000)
+        : clampNonNegInt(s.damagePerMin, 20000);
+    const damageTakenPerMin =
+      damageTaken !== undefined && durMin > 0
+        ? clampNonNegInt(damageTaken / durMin, 25000)
+        : clampNonNegInt(s.damageTakenPerMin, 25000);
+
+    statsOut.push({
+      playerId: pid,
+      ...(roleVal ? { role: roleVal } : {}),
+      ...(championId ? { championId } : {}),
+      kills: clampNonNegInt(s.kills, 100),
+      deaths: clampNonNegInt(s.deaths, 100),
+      assists: clampNonNegInt(s.assists, 150),
+      medal,
+      grade,
+      ...(gold !== undefined ? { gold } : {}),
+      ...(damageDealt !== undefined ? { damageDealt } : {}),
+      ...(damageTaken !== undefined ? { damageTaken } : {}),
+      goldPerMin,
+      damagePerMin,
+      damageTakenPerMin,
+      turretDamage: clampNonNegInt(s.turretDamage, 200000),
+    });
+  }
+  return statsOut;
+}
+
+function sanitizeEnemyMatchStats(rawEnemyStats: unknown): EnemyMatchStat[] {
+  const enemyStatsOut: EnemyMatchStat[] = [];
+  const seenEnemyRoles = new Set<LaneRole>();
+  if (!Array.isArray(rawEnemyStats)) return enemyStatsOut;
+  for (const item of rawEnemyStats) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    const roleVal =
+      typeof s.role === 'string' && VALID_LANE_ROLES.has(s.role as LaneRole)
+        ? (s.role as LaneRole)
+        : null;
+    if (!roleVal || seenEnemyRoles.has(roleVal)) continue;
+    seenEnemyRoles.add(roleVal);
+    const champRaw = typeof s.championId === 'string' ? s.championId.trim().toLowerCase() : '';
+    const championId = CHAMP_ID_RE.test(champRaw) ? champRaw : undefined;
+    enemyStatsOut.push({
+      role: roleVal,
+      nickname: cleanText(s.nickname, 40),
+      ...(championId ? { championId } : {}),
+      kills: clampNonNegInt(s.kills, 100),
+      deaths: clampNonNegInt(s.deaths, 100),
+      assists: clampNonNegInt(s.assists, 150),
+      gold: clampNonNegInt(s.gold, 250000),
+      damageDealt: clampNonNegInt(s.damageDealt, 500000),
+      damageTaken: clampNonNegInt(s.damageTaken, 500000),
+      turretDamage: clampNonNegInt(s.turretDamage, 200000),
+    });
+  }
+  return enemyStatsOut;
+}
+
+function maxMapsForFormat(format: MatchResultRecord['format']): number {
+  if (format === 'BO3') return 3;
+  if (format === 'BO5') return 5;
+  if (format === 'BO7') return 7;
+  return 1;
+}
+
 function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string): MatchResultRecord | null {
   const rawId = typeof idOverride === 'string' ? idOverride : typeof raw.id === 'string' ? raw.id.trim() : '';
   const id = MATCH_ID_RE.test(rawId) ? rawId : `match_${Date.now().toString(36)}`;
@@ -388,9 +493,6 @@ function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string):
     typeof raw.format === 'string' && VALID_FORMATS.has(raw.format)
       ? (raw.format as MatchResultRecord['format'])
       : 'BO1';
-  const ourSide: TeamSide = raw.ourSide === 'red' ? 'red' : 'blue';
-  const blueBans = sanitizeDraftSlotArray(raw.blueBans);
-  const redBans = sanitizeDraftSlotArray(raw.redBans);
   const result: 'win' | 'loss' = raw.result === 'loss' ? 'loss' : 'win';
   const playedAtRaw = cleanText(raw.playedAt, 40);
   const playedAtDate = playedAtRaw ? new Date(playedAtRaw) : new Date();
@@ -398,8 +500,45 @@ function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string):
     ? new Date().toISOString()
     : playedAtDate.toISOString();
 
+  const maxMaps = maxMapsForFormat(format);
+  const mapsOut: MatchMapRecord[] = [];
+  if (Array.isArray(raw.maps)) {
+    for (let i = 0; i < raw.maps.length && mapsOut.length < maxMaps; i += 1) {
+      const mRaw = raw.maps[i];
+      if (!mRaw || typeof mRaw !== 'object') continue;
+      const m = mRaw as Record<string, unknown>;
+      const mSide: TeamSide = m.ourSide === 'red' ? 'red' : 'blue';
+      const mResult: 'win' | 'loss' = m.result === 'loss' ? 'loss' : 'win';
+      const mRawDur = cleanText(m.duration, 10);
+      const mDuration = /^\d{1,3}:[0-5]\d$/.test(mRawDur) ? mRawDur : undefined;
+      const mDurMin = parseDurationSeconds(mDuration) / 60;
+      const mNotes = cleanText(m.notes, 400);
+      const mPlayerStats = sanitizePlayerMatchStats(m.playerStats, mDurMin);
+      const mEnemyStats = sanitizeEnemyMatchStats(m.enemyStats);
+      mapsOut.push({
+        mapNumber: mapsOut.length + 1,
+        ourSide: mSide,
+        blueBans: sanitizeDraftSlotArray(m.blueBans),
+        redBans: sanitizeDraftSlotArray(m.redBans),
+        result: mResult,
+        ...(mDuration ? { duration: mDuration } : {}),
+        ...(mNotes ? { notes: mNotes } : {}),
+        playerStats: mPlayerStats,
+        ...(mEnemyStats.length > 0 ? { enemyStats: mEnemyStats } : {}),
+      });
+    }
+  }
+
+  const firstMap = mapsOut[0];
+  const ourSide: TeamSide = firstMap ? firstMap.ourSide : raw.ourSide === 'red' ? 'red' : 'blue';
+  const blueBans = firstMap ? firstMap.blueBans : sanitizeDraftSlotArray(raw.blueBans);
+  const redBans = firstMap ? firstMap.redBans : sanitizeDraftSlotArray(raw.redBans);
   const rawDuration = cleanText(raw.duration, 10);
-  const duration = /^\d{1,3}:[0-5]\d$/.test(rawDuration) ? rawDuration : undefined;
+  const duration = firstMap
+    ? firstMap.duration
+    : /^\d{1,3}:[0-5]\d$/.test(rawDuration)
+    ? rawDuration
+    : undefined;
   const durMin = parseDurationSeconds(duration) / 60;
 
   const scoreOur = raw.scoreOur !== undefined ? clampNonNegInt(raw.scoreOur, 99) : undefined;
@@ -409,98 +548,12 @@ function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string):
       ? `${scoreOur}:${scoreEnemy}`
       : cleanText(raw.score, 20) || (result === 'win' ? '1:0' : '0:1');
 
-  const statsOut: PlayerMatchStat[] = [];
-  const seenPlayers = new Set<string>();
-  if (Array.isArray(raw.playerStats)) {
-    for (const item of raw.playerStats) {
-      if (!item || typeof item !== 'object') continue;
-      const s = item as Record<string, unknown>;
-      const pid = typeof s.playerId === 'string' ? s.playerId.trim() : '';
-      if (!KNOWN_ROSTER.some((p) => p.id === pid) || seenPlayers.has(pid)) continue;
-      seenPlayers.add(pid);
-      const roleVal =
-        typeof s.role === 'string' && VALID_LANE_ROLES.has(s.role as LaneRole)
-          ? (s.role as LaneRole)
-          : undefined;
-      const champRaw = typeof s.championId === 'string' ? s.championId.trim().toLowerCase() : '';
-      const championId = CHAMP_ID_RE.test(champRaw) ? champRaw : undefined;
-      const medal =
-        typeof s.medal === 'string' && VALID_MEDALS.has(s.medal as MatchMedal)
-          ? (s.medal as MatchMedal)
-          : 'none';
-      const grade =
-        typeof s.grade === 'string' && VALID_GRADES.has(s.grade as MatchGrade)
-          ? (s.grade as MatchGrade)
-          : 'none';
-
-      const hasGoldTotal = s.gold !== undefined;
-      const hasDmgTotal = s.damageDealt !== undefined;
-      const hasTakenTotal = s.damageTaken !== undefined;
-      const gold = hasGoldTotal ? clampNonNegInt(s.gold, 250000) : undefined;
-      const damageDealt = hasDmgTotal ? clampNonNegInt(s.damageDealt, 500000) : undefined;
-      const damageTaken = hasTakenTotal ? clampNonNegInt(s.damageTaken, 500000) : undefined;
-
-      const goldPerMin =
-        gold !== undefined && durMin > 0
-          ? clampNonNegInt(gold / durMin, 5000)
-          : clampNonNegInt(s.goldPerMin, 5000);
-      const damagePerMin =
-        damageDealt !== undefined && durMin > 0
-          ? clampNonNegInt(damageDealt / durMin, 20000)
-          : clampNonNegInt(s.damagePerMin, 20000);
-      const damageTakenPerMin =
-        damageTaken !== undefined && durMin > 0
-          ? clampNonNegInt(damageTaken / durMin, 25000)
-          : clampNonNegInt(s.damageTakenPerMin, 25000);
-
-      statsOut.push({
-        playerId: pid,
-        ...(roleVal ? { role: roleVal } : {}),
-        ...(championId ? { championId } : {}),
-        kills: clampNonNegInt(s.kills, 100),
-        deaths: clampNonNegInt(s.deaths, 100),
-        assists: clampNonNegInt(s.assists, 150),
-        medal,
-        grade,
-        ...(gold !== undefined ? { gold } : {}),
-        ...(damageDealt !== undefined ? { damageDealt } : {}),
-        ...(damageTaken !== undefined ? { damageTaken } : {}),
-        goldPerMin,
-        damagePerMin,
-        damageTakenPerMin,
-        turretDamage: clampNonNegInt(s.turretDamage, 200000),
-      });
-    }
-  }
-
-  const enemyStatsOut: EnemyMatchStat[] = [];
-  const seenEnemyRoles = new Set<LaneRole>();
-  if (Array.isArray(raw.enemyStats)) {
-    for (const item of raw.enemyStats) {
-      if (!item || typeof item !== 'object') continue;
-      const s = item as Record<string, unknown>;
-      const roleVal =
-        typeof s.role === 'string' && VALID_LANE_ROLES.has(s.role as LaneRole)
-          ? (s.role as LaneRole)
-          : null;
-      if (!roleVal || seenEnemyRoles.has(roleVal)) continue;
-      seenEnemyRoles.add(roleVal);
-      const champRaw = typeof s.championId === 'string' ? s.championId.trim().toLowerCase() : '';
-      const championId = CHAMP_ID_RE.test(champRaw) ? champRaw : undefined;
-      enemyStatsOut.push({
-        role: roleVal,
-        nickname: cleanText(s.nickname, 40),
-        ...(championId ? { championId } : {}),
-        kills: clampNonNegInt(s.kills, 100),
-        deaths: clampNonNegInt(s.deaths, 100),
-        assists: clampNonNegInt(s.assists, 150),
-        gold: clampNonNegInt(s.gold, 250000),
-        damageDealt: clampNonNegInt(s.damageDealt, 500000),
-        damageTaken: clampNonNegInt(s.damageTaken, 500000),
-        turretDamage: clampNonNegInt(s.turretDamage, 200000),
-      });
-    }
-  }
+  const statsOut = firstMap
+    ? firstMap.playerStats
+    : sanitizePlayerMatchStats(raw.playerStats, durMin);
+  const enemyStatsOut = firstMap
+    ? firstMap.enemyStats || []
+    : sanitizeEnemyMatchStats(raw.enemyStats);
 
   const nowIso = new Date().toISOString();
   const tournament = cleanText(raw.tournament, 80);
@@ -523,6 +576,7 @@ function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string):
     ...(notes ? { notes } : {}),
     playerStats: statsOut,
     ...(enemyStatsOut.length > 0 ? { enemyStats: enemyStatsOut } : {}),
+    ...(mapsOut.length > 0 ? { maps: mapsOut } : {}),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : nowIso,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : nowIso,
   };

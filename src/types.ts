@@ -139,6 +139,18 @@ export interface EnemyMatchStat {
   turretDamage: number;
 }
 
+export interface MatchMapRecord {
+  mapNumber: number; // 1..7
+  ourSide: TeamSide;
+  blueBans: string[]; // length 5, preserved order
+  redBans: string[]; // length 5, preserved order
+  result: 'win' | 'loss';
+  duration?: string; // "MM:SS"
+  notes?: string;
+  playerStats: PlayerMatchStat[];
+  enemyStats?: EnemyMatchStat[];
+}
+
 export interface MatchResultRecord {
   id: string;
   title: string;
@@ -157,6 +169,7 @@ export interface MatchResultRecord {
   notes?: string;
   playerStats: PlayerMatchStat[];
   enemyStats?: EnemyMatchStat[];
+  maps?: MatchMapRecord[];
   createdAt: string;
   updatedAt: string;
 }

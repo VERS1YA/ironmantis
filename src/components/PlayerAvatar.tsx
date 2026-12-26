@@ -1,36 +1,31 @@
+import type { RoleKey } from '../types';
 import { CaptainBadge } from './RoleIcon';
 
 const PENGU_AVATAR_URL = '/assets/aistudio/pengu_cutout.png';
 
-const PLAYER_AVATAR_BG: Record<string, string> = {
-  vers1ya: 'bg-gradient-to-br from-[#34D399] via-[#16A34A] to-[#065F46]',
-  vhn: 'bg-gradient-to-br from-[#38BDF8] via-[#0284C7] to-[#1E3A8A]',
-  utakejgigotroll: 'bg-gradient-to-br from-[#2DD4BF] via-[#0D9488] to-[#115E59]',
-  levimtvshow: 'bg-gradient-to-br from-[#C084FC] via-[#9333EA] to-[#4C1D95]',
-  skadi: 'bg-gradient-to-br from-[#FB923C] via-[#EA580C] to-[#7C2D12]',
-  turbopudge2007: 'bg-gradient-to-br from-[#FDE047] via-[#D97706] to-[#78350F]',
-  brasl: 'bg-gradient-to-br from-[#FB7185] via-[#E11D48] to-[#881337]',
+export const ROLE_FRAME_COLORS: Record<RoleKey, string> = {
+  top: '#D97706',
+  jungle: '#38BDF8',
+  mid: '#A78BFA',
+  adc: '#F43F5E',
+  sup: '#60A5FA',
+  sub: '#71717A',
 };
 
-const FALLBACK_BG = [
-  'bg-gradient-to-br from-[#2DD4BF] via-[#0D9488] to-[#115E59]',
-  'bg-gradient-to-br from-[#818CF8] via-[#4F46E5] to-[#312E81]',
-  'bg-gradient-to-br from-[#F472B6] via-[#DB2777] to-[#831843]',
-];
-
-function getPlayerBg(playerId: string): string {
-  const exact = PLAYER_AVATAR_BG[playerId.toLowerCase()];
-  if (exact) return exact;
-  let hash = 0;
-  for (let i = 0; i < playerId.length; i++) {
-    hash = (hash * 31 + playerId.charCodeAt(i)) >>> 0;
-  }
-  return FALLBACK_BG[hash % FALLBACK_BG.length];
-}
+const PLAYER_ROLE_FALLBACK: Record<string, RoleKey> = {
+  vers1ya: 'top',
+  vhn: 'jungle',
+  utakejgigotroll: 'jungle',
+  levimtvshow: 'mid',
+  brasl: 'mid',
+  skadi: 'adc',
+  turbopudge2007: 'sup',
+};
 
 interface PlayerAvatarProps {
   playerId: string;
   nickname: string;
+  role?: RoleKey;
   isCaptain?: boolean;
   className?: string;
   crownClassName?: string;
@@ -39,25 +34,35 @@ interface PlayerAvatarProps {
 export function PlayerAvatar({
   playerId,
   nickname,
+  role,
   isCaptain = false,
-  className = 'w-11 h-11 rounded-xl',
-  crownClassName = 'w-3.5 h-3.5 p-[2px]',
+  className = 'w-10 h-10 rounded-[2px]',
+  crownClassName = 'w-3 h-3 p-[1.5px]',
 }: PlayerAvatarProps) {
+  const resolvedRole: RoleKey = role || PLAYER_ROLE_FALLBACK[playerId.toLowerCase()] || 'sub';
+  const frameColor = ROLE_FRAME_COLORS[resolvedRole];
+
   return (
     <div
-      className={`relative shrink-0 select-none ${className}`}
+      className={`relative shrink-0 select-none bg-[#171A1E] ${className}`}
+      style={{ border: `1px solid ${frameColor}99` }}
     >
-      <div className={`w-full h-full overflow-hidden rounded-[inherit] ${getPlayerBg(playerId)}`}>
+      <div className="w-full h-full overflow-hidden rounded-[inherit] bg-[#16191D]">
         <img
           src={PENGU_AVATAR_URL}
           alt={nickname}
           referrerPolicy="no-referrer"
           draggable={false}
-          className="w-full h-full object-cover object-bottom pointer-events-none"
+          className="w-full h-full object-cover object-bottom pointer-events-none contrast-[1.03] saturate-[0.88]"
         />
       </div>
+      <span
+        aria-hidden="true"
+        className="absolute top-0 left-0 w-2 h-[2px]"
+        style={{ backgroundColor: frameColor }}
+      />
       {isCaptain && (
-        <span className="absolute -bottom-0.5 -right-0.5 inline-flex items-center justify-center rounded-full bg-[#0B0E11]/90 shadow-md">
+        <span className="absolute -bottom-1 -right-1 inline-flex items-center justify-center rounded-[1px] bg-[#111315] border border-[#C6F02B]/70">
           <CaptainBadge className={crownClassName} />
         </span>
       )}
