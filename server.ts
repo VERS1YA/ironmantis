@@ -1899,7 +1899,38 @@ async function sendAuthMenuToChat(
 let syncLoopActive = false;
 let syncLoopStopped = false;
 let cachedBotUsername = '';
+let botUsernameInFlight: Promise<string> | null = null;
 let currentPollAbort: AbortController | null = null;
+
+async function ensureBotUsername(token: string): Promise<string> {
+  if (cachedBotUsername) return cachedBotUsername;
+  const cleanToken = (token || '').trim();
+  if (!cleanToken) return '';
+  if (botUsernameInFlight) return botUsernameInFlight;
+
+  botUsernameInFlight = (async () => {
+    const me = await telegramApiCall(cleanToken, 'getMe', {}, 8000);
+    if (me.ok && me.result && typeof me.result === 'object') {
+      const uname = (me.result as { username?: unknown }).username;
+      if (typeof uname === 'string' && uname.trim()) {
+        cachedBotUsername = uname.trim().replace(/^@/, '');
+        return cachedBotUsername;
+      }
+    } else if (me.status || me.description) {
+      console.warn('Telegram getMe failed:', me.status, me.description || 'unknown error');
+    }
+    const envFallback = (process.env.TELEGRAM_BOT_USERNAME || '').trim().replace(/^@/, '');
+    if (envFallback) {
+      cachedBotUsername = envFallback;
+      return cachedBotUsername;
+    }
+    return '';
+  })().finally(() => {
+    botUsernameInFlight = null;
+  });
+
+  return botUsernameInFlight;
+}
 
 async function handleTelegramUpdate(
   update: Record<string, unknown>,
@@ -2742,11 +2773,7 @@ async function runTelegramPollingLoop() {
   syncLoopActive = true;
   let conflictLogged = false;
 
-  const me = await telegramApiCall(token, 'getMe', {}, 8000);
-  if (me.ok && me.result && typeof me.result === 'object') {
-    const uname = (me.result as { username?: unknown }).username;
-    if (typeof uname === 'string') cachedBotUsername = uname;
-  }
+  await ensureBotUsername(token);
 
   // Wipe old cached command menus across all scopes and register only the current commands
   const botCommands = [
@@ -2775,6 +2802,9 @@ async function runTelegramPollingLoop() {
     if (!current.configured) {
       await new Promise((r) => setTimeout(r, 10000));
       continue;
+    }
+    if (!cachedBotUsername) {
+      void ensureBotUsername(current.token);
     }
 
     const controller = new AbortController();
@@ -2852,7 +2882,10 @@ async function createServer() {
   });
 
   app.get('/api/telegram/status', (_req, res) => {
-    const { configured } = getTelegramCredentials();
+    const { token, configured } = getTelegramCredentials();
+    if (configured && !cachedBotUsername) {
+      void ensureBotUsername(token);
+    }
     const hasRedis = Boolean(getUpstashConfig());
     res.json({
       configured,
@@ -2888,11 +2921,12 @@ async function createServer() {
 
   // Standalone website login session via Telegram bot (works with or without Google sign-in)
   app.post('/api/telegram/session', async (req, res) => {
-    const { configured } = getTelegramCredentials();
-    if (!configured || !cachedBotUsername) {
+    const { token, configured } = getTelegramCredentials();
+    const botUsername = configured ? await ensureBotUsername(token) : '';
+    if (!configured || !botUsername) {
       res.status(503).json({
         ok: false,
-        message: 'Telegram-бот ещё запускается или не настроен',
+        message: 'Не удалось связаться с Telegram-ботом — проверьте TELEGRAM_BOT_TOKEN или повторите через пару секунд',
       });
       return;
     }
@@ -2920,8 +2954,8 @@ async function createServer() {
       ok: true,
       sessionToken,
       command: `/start s_${code}`,
-      botUsername: cachedBotUsername,
-      deepLink: `https://t.me/${cachedBotUsername}?start=s_${code}`,
+      botUsername,
+      deepLink: `https://t.me/${botUsername}?start=s_${code}`,
       expiresAt,
     });
   });
@@ -3385,11 +3419,12 @@ async function createServer() {
       return;
     }
 
-    const { configured } = getTelegramCredentials();
-    if (!configured || !cachedBotUsername) {
+    const { token, configured } = getTelegramCredentials();
+    const botUsername = configured ? await ensureBotUsername(token) : '';
+    if (!configured || !botUsername) {
       res.status(503).json({
         ok: false,
-        message: 'Telegram-бот ещё запускается или не настроен',
+        message: 'Не удалось связаться с Telegram-ботом — проверьте TELEGRAM_BOT_TOKEN или повторите через пару секунд',
       });
       return;
     }
@@ -3433,8 +3468,8 @@ async function createServer() {
       ok: true,
       code,
       command: `/start c_${code}`,
-      botUsername: cachedBotUsername,
-      deepLink: `https://t.me/${cachedBotUsername}?start=c_${code}`,
+      botUsername,
+      deepLink: `https://t.me/${botUsername}?start=c_${code}`,
     });
   });
 
