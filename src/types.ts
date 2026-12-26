@@ -2,7 +2,7 @@ export type RoleKey = 'top' | 'jungle' | 'mid' | 'adc' | 'sup' | 'sub';
 export type LaneRole = 'top' | 'jungle' | 'mid' | 'adc' | 'sup';
 export type TierKey = 'S' | 'A' | 'B' | 'C' | 'D';
 export type TeamSide = 'blue' | 'red';
-export type NavTab = 'home' | 'roster' | 'lobbies' | 'draft' | 'sandbox';
+export type NavTab = 'home' | 'roster' | 'matches' | 'lobbies' | 'draft' | 'sandbox';
 
 export interface Champion {
   id: string;
@@ -98,8 +98,63 @@ export interface TelegramPlayerLink {
   nickname: string;
   role: LobbyRole;
   tgName: string;
+  tgUsername?: string;
   siteUid?: string;
   updatedAt: string;
+}
+
+export type MatchMedal = 'none' | 'MVP' | 'SVP';
+export type MatchGrade = 'none' | 'S' | 'A';
+
+export interface PlayerMatchStat {
+  playerId: string;
+  championId?: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+  medal: MatchMedal;
+  grade: MatchGrade;
+  goldPerMin: number;
+  damagePerMin: number;
+  damageTakenPerMin: number;
+  turretDamage: number;
+}
+
+export interface MatchResultRecord {
+  id: string;
+  title: string;
+  opponent: string;
+  tournament?: string;
+  playedAt: string; // ISO string
+  format: 'BO1' | 'BO3' | 'BO5' | 'BO7';
+  result: 'win' | 'loss';
+  score: string; // e.g. "2:1"
+  notes?: string;
+  playerStats: PlayerMatchStat[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ComputedPlayerStats {
+  games: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  mvpCount: number;
+  svpCount: number;
+  sGradeCount: number;
+  aGradeCount: number;
+  totalKills: number;
+  totalDeaths: number;
+  totalAssists: number;
+  kda: number;
+  avgKills: number;
+  avgDeaths: number;
+  avgAssists: number;
+  avgGoldPerMin: number;
+  avgDamagePerMin: number;
+  avgDamageTakenPerMin: number;
+  avgTurretDamage: number;
 }
 
 export type TelegramReactionsMap = Record<

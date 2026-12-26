@@ -3,7 +3,9 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BarChart3,
   Crosshair,
+  Layers,
   Lock,
   Plus,
   Search,
@@ -12,7 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { CHAMPIONS, getChampion } from '../data/champions';
-import type { LaneRole, PlayerProfile, TierKey } from '../types';
+import { computePlayerStats } from '../lib/stats';
+import type { LaneRole, MatchResultRecord, PlayerProfile, TierKey } from '../types';
 import { ROLE_LABELS, ROLE_SHORT, TIER_META, TIER_ORDER } from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -20,6 +23,7 @@ import { RoleIcon } from './RoleIcon';
 
 interface RosterViewProps {
   players: PlayerProfile[];
+  matches: MatchResultRecord[];
   selectedPlayerId: string | null;
   onSelectPlayer: (id: string | null) => void;
   onUpdatePlayer: (player: PlayerProfile) => void;
@@ -34,6 +38,7 @@ interface RosterViewProps {
 
 export function RosterView({
   players,
+  matches,
   selectedPlayerId,
   onSelectPlayer,
   onUpdatePlayer,
@@ -50,12 +55,17 @@ export function RosterView({
   const [pickerTier, setPickerTier] = useState<TierKey | null>(null);
   const [dragChamp, setDragChamp] = useState<{ id: string; fromTier: TierKey } | null>(null);
   const [dropTier, setDropTier] = useState<TierKey | null>(null);
+  const [profileTab, setProfileTab] = useState<'tiers' | 'stats'>('tiers');
 
   const mainRoster = players.filter((p) => !p.isSub);
   const subs = players.filter((p) => p.isSub);
   const activePlayer = players.find((p) => p.id === selectedPlayerId) || null;
   const isOwnCard = Boolean(activePlayer && editablePlayerId && activePlayer.id === editablePlayerId);
   const canEditActive = isAdmin || (isOwnCard && !needsReauth);
+  const activeStats = useMemo(
+    () => (activePlayer ? computePlayerStats(activePlayer.id, matches) : null),
+    [activePlayer, matches]
+  );
 
   const assignedIds = useMemo(() => {
     if (!activePlayer) return new Set<string>();
@@ -238,9 +248,114 @@ export function RosterView({
               </div>
             </div>
           )}
+          {/* Profile inner tabs: Тирлист / Статистика */}
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B0E11] rounded-xl">
+            <button
+              type="button"
+              onClick={() => setProfileTab('tiers')}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                profileTab === 'tiers'
+                  ? 'bg-[#16A34A]/22 text-white'
+                  : 'text-[#83909E] hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 text-[#22C55E]" />
+              <span>Тирлист</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setProfileTab('stats')}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                profileTab === 'stats'
+                  ? 'bg-[#16A34A]/22 text-white'
+                  : 'text-[#83909E] hover:text-white'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-[#22C55E]" />
+              <span>Статистика</span>
+            </button>
+          </div>
         </section>
 
-        {/* Horizontal Tier List S -> D */}
+        {profileTab === 'stats' && activeStats ? (
+          <section className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+              {[
+                {
+                  label: 'Количество игр',
+                  value: String(activeStats.games),
+                  sub:
+                    activeStats.games > 0
+                      ? `${activeStats.wins}W / ${activeStats.losses}L · ${activeStats.winRate}%`
+                      : 'Нет матчей',
+                  accent: 'text-white',
+                },
+                {
+                  label: 'Медалей MVP/SVP',
+                  value: `${activeStats.mvpCount}/${activeStats.svpCount}`,
+                  sub: 'MVP / SVP',
+                  accent: 'text-amber-300',
+                },
+                {
+                  label: 'Оценок S/A',
+                  value: `${activeStats.sGradeCount}/${activeStats.aGradeCount}`,
+                  sub: 'S / A',
+                  accent: 'text-orange-300',
+                },
+                {
+                  label: 'KDA',
+                  value: activeStats.games === 0 ? '0' : activeStats.kda.toFixed(2),
+                  sub: `${activeStats.avgKills}/${activeStats.avgDeaths}/${activeStats.avgAssists}`,
+                  accent: 'text-[#4ADE80]',
+                },
+                {
+                  label: 'Золото/мин',
+                  value: activeStats.avgGoldPerMin.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
+                  sub: 'в среднем',
+                  accent: 'text-amber-200',
+                },
+                {
+                  label: 'Нанёс урон/мин',
+                  value: activeStats.avgDamagePerMin.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
+                  sub: 'в среднем',
+                  accent: 'text-white',
+                },
+                {
+                  label: 'Принял урон/мин',
+                  value: activeStats.avgDamageTakenPerMin
+                    .toLocaleString('ru-RU')
+                    .replace(/\u00a0/g, ' '),
+                  sub: 'в среднем',
+                  accent: 'text-[#C4CCD4]',
+                },
+                {
+                  label: 'Урон башням за игру',
+                  value: activeStats.avgTurretDamage.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
+                  sub: 'в среднем',
+                  accent: 'text-[#C4CCD4]',
+                },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className="bg-[#12161B] rounded-xl p-4 space-y-1.5"
+                >
+                  <div className="text-[11px] text-[#83909E]">{card.label}</div>
+                  <div className={`font-display text-2xl sm:text-3xl font-bold tabular-nums leading-none ${card.accent}`}>
+                    {card.value}
+                  </div>
+                  <div className="text-[10px] font-mono text-[#6B7685]">{card.sub}</div>
+                </div>
+              ))}
+            </div>
+
+            {activeStats.games === 0 && (
+              <div className="bg-[#12161B] rounded-xl px-4 py-6 text-center text-xs text-[#7A8694]">
+                Статистика считается автоматически после добавления результатов во вкладке «Матчи».
+              </div>
+            )}
+          </section>
+        ) : (
+        /* Horizontal Tier List S -> D */
         <section className="rounded-xl overflow-hidden bg-[#12161B] space-y-1 p-1">
           {TIER_ORDER.map((tier) => {
             const meta = TIER_META[tier];
@@ -352,6 +467,7 @@ export function RosterView({
             );
           })}
         </section>
+        )}
 
         {/* Bottom-sheet Champion Picker Modal */}
         {canEditActive && pickerTier && (

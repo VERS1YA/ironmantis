@@ -7,6 +7,7 @@ import {
   Home,
   LogOut,
   Map,
+  Trophy,
   Users,
   X,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ interface LeftDrawerProps {
 const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
   { id: 'home', label: 'Главная', Icon: Home },
   { id: 'roster', label: 'Состав', Icon: Users },
+  { id: 'matches', label: 'Матчи', Icon: Trophy },
   { id: 'lobbies', label: 'Игры', Icon: CalendarClock },
   { id: 'draft', label: 'Драфт', Icon: Crosshair },
   { id: 'sandbox', label: 'Карта', Icon: Map },

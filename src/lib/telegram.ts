@@ -1,9 +1,11 @@
 import { auth } from './firebase';
 import type {
   DraftPreset,
+  EventInfo,
   LobbyRole,
   LobbyRsvpResponse,
   MatchLobby,
+  MatchResultRecord,
   TelegramPlayerLink,
   TelegramReactionsMap,
 } from '../types';
@@ -336,6 +338,112 @@ export async function deleteTeamDraft(
     return resp.ok;
   } catch {
     return false;
+  }
+}
+
+export async function fetchMatchResults(): Promise<MatchResultRecord[] | null> {
+  try {
+    const resp = await fetch('/api/matches', { cache: 'no-store' });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { ok?: boolean; matches?: MatchResultRecord[] };
+    if (!data.ok || !Array.isArray(data.matches)) return null;
+    return data.matches;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMatchResultApi(
+  match: MatchResultRecord
+): Promise<{ ok: boolean; match?: MatchResultRecord; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, message: 'Войдите через Google как администратор' };
+  }
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/matches', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ match }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      match?: MatchResultRecord;
+      message?: string;
+    };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message || 'Не удалось сохранить матч' };
+    }
+    return { ok: true, match: data.match };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function deleteMatchResultApi(
+  id: string
+): Promise<{ ok: boolean; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, message: 'Войдите через Google как администратор' };
+  }
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch(`/api/matches/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message || 'Не удалось удалить матч' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function fetchServerSchedule(): Promise<EventInfo | null> {
+  try {
+    const resp = await fetch('/api/schedule', { cache: 'no-store' });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { ok?: boolean; event?: EventInfo | null };
+    return data.ok && data.event ? data.event : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveServerSchedule(
+  event: EventInfo
+): Promise<{ ok: boolean; notifiedCount?: number; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, message: 'Требуется вход администратора' };
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/schedule', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ event }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      notifiedCount?: number;
+      message?: string;
+    };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message || 'Не удалось сохранить расписание' };
+    }
+    return { ok: true, notifiedCount: data.notifiedCount };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
   }
 }
 

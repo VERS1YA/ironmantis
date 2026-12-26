@@ -29,6 +29,7 @@ interface HomeViewProps {
   isAdmin: boolean;
   players: PlayerProfile[];
   lobbiesCount?: number;
+  matchesCount?: number;
   draftsCount: number;
   onNavigate: (tab: NavTab) => void;
   onOpenPlayer: (id: string) => void;
@@ -77,6 +78,7 @@ export function HomeView({
   isAdmin,
   players,
   lobbiesCount = 0,
+  matchesCount = 0,
   draftsCount,
   onNavigate,
   onOpenPlayer,
@@ -219,23 +221,25 @@ export function HomeView({
               )}
             </div>
 
-            {/* Action buttons */}
-            <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
-              <button
-                onClick={() => onNavigate('draft')}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-xl transition-colors whitespace-nowrap"
-              >
-                <Crosshair className="w-4 h-4" />
-                Драфт
-              </button>
-              <button
-                onClick={() => onNavigate('sandbox')}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-[#E6EAEF] bg-white/10 hover:bg-white/16 rounded-xl transition-colors whitespace-nowrap"
-              >
-                <Map className="w-4 h-4" />
-                Карта
-              </button>
-            </div>
+            {/* Action buttons (Draft & Map visible strictly to team players, captain, and admin) */}
+            {showGames && (
+              <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
+                <button
+                  onClick={() => onNavigate('draft')}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <Crosshair className="w-4 h-4" />
+                  Драфт
+                </button>
+                <button
+                  onClick={() => onNavigate('sandbox')}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-[#E6EAEF] bg-white/10 hover:bg-white/16 rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <Map className="w-4 h-4" />
+                  Карта
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Countdown */}
@@ -307,7 +311,7 @@ export function HomeView({
       {/* Quick Icon Tiles */}
       <section
         className={`grid gap-2.5 sm:gap-4 ${
-          showGames ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+          showGames ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'
         }`}
       >
         <button
@@ -318,6 +322,17 @@ export function HomeView({
           <div className="text-center sm:text-left">
             <div className="text-xs sm:text-sm font-semibold text-white">Состав</div>
             <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">{players.length}</div>
+          </div>
+        </button>
+
+        <button
+          onClick={() => onNavigate('matches')}
+          className="bg-[#12161B] hover:bg-[#171C23] rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3.5 transition-colors"
+        >
+          <Trophy className="w-5 h-5 text-[#22C55E] shrink-0" />
+          <div className="text-center sm:text-left">
+            <div className="text-xs sm:text-sm font-semibold text-white">Матчи</div>
+            <div className="text-[11px] font-mono text-[#7A8694] tabular-nums">{matchesCount}</div>
           </div>
         </button>
 

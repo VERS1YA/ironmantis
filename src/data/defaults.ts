@@ -57,6 +57,20 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     },
   },
   {
+    id: 'utakejgigotroll',
+    nickname: 'u take jg i go troll',
+    role: 'jungle',
+    isSub: true,
+    bio: 'Лесник состава Iron Mantis.',
+    tiers: {
+      S: [],
+      A: [],
+      B: [],
+      C: [],
+      D: [],
+    },
+  },
+  {
     id: 'levimtvshow',
     nickname: 'LevimTVSHOW',
     role: 'mid',
@@ -86,7 +100,7 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
   },
   {
     id: 'turbopudge2007',
-    nickname: 'TurboPudge',
+    nickname: 'TurboPudge2007',
     role: 'sup',
     isSub: false,
     isCaptain: true,

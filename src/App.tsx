@@ -8,6 +8,7 @@ import {
   LogIn,
   Map,
   Menu,
+  Trophy,
   UserCircle2,
   Users,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import { LeftDrawer } from './components/LeftDrawer';
 import { TelegramAuthModal } from './components/TelegramAuthModal';
 import { HomeView } from './components/HomeView';
 import { RosterView } from './components/RosterView';
+import { MatchesView } from './components/MatchesView';
 import { LobbyView } from './components/LobbyView';
 import { DraftView, type ActiveDraftState } from './components/DraftView';
 import { SandboxView } from './components/SandboxView';
@@ -44,14 +46,19 @@ import {
   saveTacticToCloud,
 } from './lib/storage';
 import {
+  deleteMatchResultApi,
   deleteTeamDraft,
+  fetchMatchResults,
   fetchServerPlayerTiers,
+  fetchServerSchedule,
   fetchTeamDrafts,
   fetchTelegramReactions,
   fetchTelegramStatus,
   linkTelegramUserToPlayer,
   revokeTelegramSession,
+  saveMatchResultApi,
   saveServerPlayerTiers,
+  saveServerSchedule,
   saveTeamDraft,
   sendTelegramNotification,
   verifyTelegramSession,
@@ -64,6 +71,7 @@ import type {
   LobbyRole,
   LobbyRsvp,
   MatchLobby,
+  MatchResultRecord,
   NavTab,
   PlayerProfile,
   TacticSetup,
@@ -74,6 +82,7 @@ import type {
 const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
   { id: 'home', label: 'Главная', Icon: Home },
   { id: 'roster', label: 'Состав', Icon: Users },
+  { id: 'matches', label: 'Матчи', Icon: Trophy },
   { id: 'lobbies', label: 'Игры', Icon: CalendarClock },
   { id: 'draft', label: 'Драфт', Icon: Crosshair },
   { id: 'sandbox', label: 'Карта', Icon: Map },
@@ -99,6 +108,7 @@ function AppShell() {
 
   const [event, setEvent] = useState<EventInfo>(() => localStore.getEvent());
   const [players, setPlayers] = useState<PlayerProfile[]>(() => localStore.getPlayers());
+  const [matches, setMatches] = useState<MatchResultRecord[]>([]);
   const [lobbies, setLobbies] = useState<MatchLobby[]>(() => localStore.getLobbies());
   const [drafts, setDrafts] = useState<DraftPreset[]>([]);
   const [tactics, setTactics] = useState<TacticSetup[]>(() => localStore.getTactics());
@@ -315,11 +325,19 @@ function AppShell() {
         localStore.setPlayers(merged);
       }
     });
-    fetchSharedEvent().then((sharedEvent) => {
-      if (sharedEvent) {
-        setEvent(sharedEvent);
-        localStore.setEvent(sharedEvent);
+    Promise.all([fetchSharedEvent(), fetchServerSchedule()]).then(
+      ([sharedEvent, serverEvent]) => {
+        const sharedTime = sharedEvent?.updatedAt ? new Date(sharedEvent.updatedAt).getTime() || 0 : 0;
+        const serverTime = serverEvent?.updatedAt ? new Date(serverEvent.updatedAt).getTime() || 0 : 0;
+        const best = serverEvent && serverTime >= sharedTime ? serverEvent : sharedEvent;
+        if (best) {
+          setEvent(best);
+          localStore.setEvent(best);
+        }
       }
+    );
+    fetchMatchResults().then((list) => {
+      if (list) setMatches(list);
     });
     try {
       const savedToken = window.localStorage.getItem('iron_mantis_tg_token');
@@ -419,11 +437,17 @@ function AppShell() {
           );
         }
 
-        // Load official shared upcoming event
-        const sharedEvent = await fetchSharedEvent();
-        if (sharedEvent) {
-          setEvent(sharedEvent);
-          localStore.setEvent(sharedEvent);
+        // Load official shared upcoming event (prefer newer between Firestore and server Redis)
+        const [sharedEvent, serverEvent] = await Promise.all([
+          fetchSharedEvent(),
+          fetchServerSchedule(),
+        ]);
+        const sharedTime = sharedEvent?.updatedAt ? new Date(sharedEvent.updatedAt).getTime() || 0 : 0;
+        const serverTime = serverEvent?.updatedAt ? new Date(serverEvent.updatedAt).getTime() || 0 : 0;
+        const bestEvent = serverEvent && serverTime >= sharedTime ? serverEvent : sharedEvent;
+        if (bestEvent) {
+          setEvent(bestEvent);
+          localStore.setEvent(bestEvent);
         } else if (isAdminUser(nextUser)) {
           await saveSharedEventToCloud(nextUser.uid, localStore.getEvent());
         }
@@ -481,11 +505,44 @@ function AppShell() {
   const handleSaveEvent = useCallback(
     (next: EventInfo) => {
       if (!isAdminUser(user)) return;
-      setEvent(next);
-      localStore.setEvent(next);
+      const stamped: EventInfo = { ...next, updatedAt: new Date().toISOString() };
+      setEvent(stamped);
+      localStore.setEvent(stamped);
       if (user) {
-        saveSharedEventToCloud(user.uid, next).catch((e) => console.error(e));
+        saveSharedEventToCloud(user.uid, stamped).catch((e) => console.error(e));
       }
+      void saveServerSchedule(stamped);
+    },
+    [user]
+  );
+
+  const handleSaveMatch = useCallback(
+    async (match: MatchResultRecord): Promise<{ ok: boolean; message?: string }> => {
+      if (!isAdminUser(user)) {
+        return { ok: false, message: 'Только администратор может изменять матчи' };
+      }
+      const res = await saveMatchResultApi(match);
+      if (!res.ok) return { ok: false, message: res.message };
+      const saved = res.match || match;
+      setMatches((prev) => {
+        const next = [saved, ...prev.filter((m) => m.id !== saved.id)];
+        next.sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime());
+        return next;
+      });
+      return { ok: true };
+    },
+    [user]
+  );
+
+  const handleDeleteMatch = useCallback(
+    async (id: string): Promise<{ ok: boolean; message?: string }> => {
+      if (!isAdminUser(user)) {
+        return { ok: false, message: 'Только администратор может удалять матчи' };
+      }
+      const res = await deleteMatchResultApi(id);
+      if (!res.ok) return { ok: false, message: res.message };
+      setMatches((prev) => prev.filter((m) => m.id !== id));
+      return { ok: true };
     },
     [user]
   );
@@ -870,6 +927,7 @@ function AppShell() {
             isAdmin={isAdmin}
             players={players}
             lobbiesCount={lobbies.length}
+            matchesCount={matches.length}
             draftsCount={drafts.length}
             onNavigate={handleNavigate}
             onOpenPlayer={handleOpenPlayer}
@@ -880,6 +938,7 @@ function AppShell() {
         {activeTab === 'roster' && (
           <RosterView
             players={players}
+            matches={matches}
             selectedPlayerId={selectedPlayerId}
             onSelectPlayer={(id) => {
               setRosterSaveError(null);
@@ -893,6 +952,17 @@ function AppShell() {
             needsReauth={needsTierReauth}
             saveError={rosterSaveError}
             onClearSaveError={() => setRosterSaveError(null)}
+          />
+        )}
+
+        {activeTab === 'matches' && (
+          <MatchesView
+            matches={matches}
+            players={players}
+            isAdmin={isAdmin}
+            onSaveMatch={handleSaveMatch}
+            onDeleteMatch={handleDeleteMatch}
+            onOpenPlayer={handleOpenPlayer}
           />
         )}
 
@@ -946,7 +1016,7 @@ function AppShell() {
       <nav
         aria-label="Мобильная навигация"
         className={`md:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] bg-[#0E1217]/95 backdrop-blur-md grid ${
-          isTeamMember ? 'grid-cols-5' : 'grid-cols-4'
+          isTeamMember ? 'grid-cols-6' : 'grid-cols-5'
         }`}
       >
         {visibleNavItems.map(({ id, label, Icon }) => {

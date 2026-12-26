@@ -28,6 +28,7 @@ const TIER_STYLE: Record<TierKey, { color: string; bg: string; border: string }>
 const PLAYER_GRADIENT: Record<string, [string, string]> = {
   vers1ya: ['#34D399', '#065F46'],
   vhn: ['#38BDF8', '#1E3A8A'],
+  utakejgigotroll: ['#2DD4BF', '#115E59'],
   levimtvshow: ['#C084FC', '#4C1D95'],
   skadi: ['#FB923C', '#7C2D12'],
   turbopudge2007: ['#FDE047', '#78350F'],

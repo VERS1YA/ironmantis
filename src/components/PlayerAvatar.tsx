@@ -5,6 +5,7 @@ const PENGU_AVATAR_URL = '/assets/aistudio/pengu_cutout.png';
 const PLAYER_AVATAR_BG: Record<string, string> = {
   vers1ya: 'bg-gradient-to-br from-[#34D399] via-[#16A34A] to-[#065F46]',
   vhn: 'bg-gradient-to-br from-[#38BDF8] via-[#0284C7] to-[#1E3A8A]',
+  utakejgigotroll: 'bg-gradient-to-br from-[#2DD4BF] via-[#0D9488] to-[#115E59]',
   levimtvshow: 'bg-gradient-to-br from-[#C084FC] via-[#9333EA] to-[#4C1D95]',
   skadi: 'bg-gradient-to-br from-[#FB923C] via-[#EA580C] to-[#7C2D12]',
   turbopudge2007: 'bg-gradient-to-br from-[#FDE047] via-[#D97706] to-[#78350F]',

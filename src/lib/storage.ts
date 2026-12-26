@@ -69,7 +69,7 @@ function normalizePlayer(p: PlayerProfile): PlayerProfile {
   if (p.id === 'turbopudge2007') {
     return {
       ...p,
-      nickname: p.nickname === 'TurboPudge2007' ? 'TurboPudge' : p.nickname,
+      nickname: 'TurboPudge2007',
       isCaptain: p.isCaptain ?? true,
     };
   }
@@ -82,12 +82,29 @@ function normalizePlayer(p: PlayerProfile): PlayerProfile {
   return p;
 }
 
+function ensureAllRosterPlayers(list: PlayerProfile[]): PlayerProfile[] {
+  const normalized = list.map(normalizePlayer);
+  const existingIds = new Set(normalized.map((p) => p.id));
+  for (const def of DEFAULT_PLAYERS) {
+    if (!existingIds.has(def.id)) {
+      normalized.push(def);
+    }
+  }
+  const order = DEFAULT_PLAYERS.map((p) => p.id);
+  normalized.sort((a, b) => {
+    const ai = order.indexOf(a.id);
+    const bi = order.indexOf(b.id);
+    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+  });
+  return normalized;
+}
+
 export const localStore = {
   getEvent: (): EventInfo => readLS(LS_KEYS.event, DEFAULT_EVENT),
   setEvent: (event: EventInfo) => writeLS(LS_KEYS.event, event),
   getMatch: (): MatchInfo => readLS(LS_KEYS.match, DEFAULT_MATCH),
   setMatch: (match: MatchInfo) => writeLS(LS_KEYS.match, match),
-  getPlayers: (): PlayerProfile[] => readLS(LS_KEYS.players, DEFAULT_PLAYERS).map(normalizePlayer),
+  getPlayers: (): PlayerProfile[] => ensureAllRosterPlayers(readLS(LS_KEYS.players, DEFAULT_PLAYERS)),
   setPlayers: (players: PlayerProfile[]) => writeLS(LS_KEYS.players, players),
   getDrafts: (): DraftPreset[] => readLS(LS_KEYS.drafts, DEFAULT_DRAFTS),
   setDrafts: (drafts: DraftPreset[]) => writeLS(LS_KEYS.drafts, drafts),
@@ -180,9 +197,7 @@ export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
       });
     });
 
-    const order = DEFAULT_PLAYERS.map((p) => p.id);
-    loaded.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-    return loaded;
+    return ensureAllRosterPlayers(loaded);
   } catch (error) {
     console.warn('Could not load shared players:', error);
     return null;
