@@ -108,15 +108,32 @@ export type MatchGrade = 'none' | 'S' | 'A';
 
 export interface PlayerMatchStat {
   playerId: string;
+  role?: LaneRole;
   championId?: string;
   kills: number;
   deaths: number;
   assists: number;
   medal: MatchMedal;
   grade: MatchGrade;
+  gold?: number;
+  damageDealt?: number;
+  damageTaken?: number;
   goldPerMin: number;
   damagePerMin: number;
   damageTakenPerMin: number;
+  turretDamage: number;
+}
+
+export interface EnemyMatchStat {
+  role: LaneRole;
+  nickname: string;
+  championId?: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+  gold: number;
+  damageDealt: number;
+  damageTaken: number;
   turretDamage: number;
 }
 
@@ -127,10 +144,17 @@ export interface MatchResultRecord {
   tournament?: string;
   playedAt: string; // ISO string
   format: 'BO1' | 'BO3' | 'BO5' | 'BO7';
+  ourSide?: TeamSide;
+  blueBans?: string[]; // length 5, preserved order
+  redBans?: string[]; // length 5, preserved order
   result: 'win' | 'loss';
   score: string; // e.g. "2:1"
+  scoreOur?: number;
+  scoreEnemy?: number;
+  duration?: string; // "MM:SS"
   notes?: string;
   playerStats: PlayerMatchStat[];
+  enemyStats?: EnemyMatchStat[];
   createdAt: string;
   updatedAt: string;
 }

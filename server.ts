@@ -5,14 +5,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { DEFAULT_PLAYERS } from './src/data/defaults.ts';
-import { computePlayerStats, formatPlayerStatsLines } from './src/lib/stats.ts';
+import { computePlayerStats, formatPlayerStatsLines, parseDurationSeconds } from './src/lib/stats.ts';
 import type {
+  EnemyMatchStat,
   EventCategory,
   EventInfo,
+  LaneRole,
   MatchGrade,
   MatchMedal,
   MatchResultRecord,
   PlayerMatchStat,
+  TeamSide,
 } from './src/types.ts';
 import { renderTierListPng } from './tierListImage.ts';
 
@@ -368,6 +371,8 @@ function clampNonNegInt(raw: unknown, max = 500000): number {
   return Math.min(max, Math.round(n));
 }
 
+const VALID_LANE_ROLES = new Set<LaneRole>(['top', 'jungle', 'mid', 'adc', 'sup']);
+
 function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string): MatchResultRecord | null {
   const rawId = typeof idOverride === 'string' ? idOverride : typeof raw.id === 'string' ? raw.id.trim() : '';
   const id = MATCH_ID_RE.test(rawId) ? rawId : `match_${Date.now().toString(36)}`;
@@ -378,13 +383,27 @@ function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string):
   const format =
     typeof raw.format === 'string' && VALID_FORMATS.has(raw.format)
       ? (raw.format as MatchResultRecord['format'])
-      : 'BO3';
+      : 'BO1';
+  const ourSide: TeamSide = raw.ourSide === 'red' ? 'red' : 'blue';
+  const blueBans = sanitizeDraftSlotArray(raw.blueBans);
+  const redBans = sanitizeDraftSlotArray(raw.redBans);
   const result: 'win' | 'loss' = raw.result === 'loss' ? 'loss' : 'win';
   const playedAtRaw = cleanText(raw.playedAt, 40);
   const playedAtDate = playedAtRaw ? new Date(playedAtRaw) : new Date();
   const playedAt = Number.isNaN(playedAtDate.getTime())
     ? new Date().toISOString()
     : playedAtDate.toISOString();
+
+  const rawDuration = cleanText(raw.duration, 10);
+  const duration = /^\d{1,3}:[0-5]\d$/.test(rawDuration) ? rawDuration : undefined;
+  const durMin = parseDurationSeconds(duration) / 60;
+
+  const scoreOur = raw.scoreOur !== undefined ? clampNonNegInt(raw.scoreOur, 99) : undefined;
+  const scoreEnemy = raw.scoreEnemy !== undefined ? clampNonNegInt(raw.scoreEnemy, 99) : undefined;
+  const scoreStr =
+    scoreOur !== undefined && scoreEnemy !== undefined
+      ? `${scoreOur}:${scoreEnemy}`
+      : cleanText(raw.score, 20) || (result === 'win' ? '1:0' : '0:1');
 
   const statsOut: PlayerMatchStat[] = [];
   const seenPlayers = new Set<string>();
@@ -395,6 +414,10 @@ function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string):
       const pid = typeof s.playerId === 'string' ? s.playerId.trim() : '';
       if (!KNOWN_ROSTER.some((p) => p.id === pid) || seenPlayers.has(pid)) continue;
       seenPlayers.add(pid);
+      const roleVal =
+        typeof s.role === 'string' && VALID_LANE_ROLES.has(s.role as LaneRole)
+          ? (s.role as LaneRole)
+          : undefined;
       const champRaw = typeof s.championId === 'string' ? s.championId.trim().toLowerCase() : '';
       const championId = CHAMP_ID_RE.test(champRaw) ? champRaw : undefined;
       const medal =
@@ -405,17 +428,71 @@ function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string):
         typeof s.grade === 'string' && VALID_GRADES.has(s.grade as MatchGrade)
           ? (s.grade as MatchGrade)
           : 'none';
+
+      const hasGoldTotal = s.gold !== undefined;
+      const hasDmgTotal = s.damageDealt !== undefined;
+      const hasTakenTotal = s.damageTaken !== undefined;
+      const gold = hasGoldTotal ? clampNonNegInt(s.gold, 250000) : undefined;
+      const damageDealt = hasDmgTotal ? clampNonNegInt(s.damageDealt, 500000) : undefined;
+      const damageTaken = hasTakenTotal ? clampNonNegInt(s.damageTaken, 500000) : undefined;
+
+      const goldPerMin =
+        gold !== undefined && durMin > 0
+          ? clampNonNegInt(gold / durMin, 5000)
+          : clampNonNegInt(s.goldPerMin, 5000);
+      const damagePerMin =
+        damageDealt !== undefined && durMin > 0
+          ? clampNonNegInt(damageDealt / durMin, 20000)
+          : clampNonNegInt(s.damagePerMin, 20000);
+      const damageTakenPerMin =
+        damageTaken !== undefined && durMin > 0
+          ? clampNonNegInt(damageTaken / durMin, 25000)
+          : clampNonNegInt(s.damageTakenPerMin, 25000);
+
       statsOut.push({
         playerId: pid,
+        ...(roleVal ? { role: roleVal } : {}),
         ...(championId ? { championId } : {}),
         kills: clampNonNegInt(s.kills, 100),
         deaths: clampNonNegInt(s.deaths, 100),
         assists: clampNonNegInt(s.assists, 150),
         medal,
         grade,
-        goldPerMin: clampNonNegInt(s.goldPerMin, 5000),
-        damagePerMin: clampNonNegInt(s.damagePerMin, 20000),
-        damageTakenPerMin: clampNonNegInt(s.damageTakenPerMin, 25000),
+        ...(gold !== undefined ? { gold } : {}),
+        ...(damageDealt !== undefined ? { damageDealt } : {}),
+        ...(damageTaken !== undefined ? { damageTaken } : {}),
+        goldPerMin,
+        damagePerMin,
+        damageTakenPerMin,
+        turretDamage: clampNonNegInt(s.turretDamage, 200000),
+      });
+    }
+  }
+
+  const enemyStatsOut: EnemyMatchStat[] = [];
+  const seenEnemyRoles = new Set<LaneRole>();
+  if (Array.isArray(raw.enemyStats)) {
+    for (const item of raw.enemyStats) {
+      if (!item || typeof item !== 'object') continue;
+      const s = item as Record<string, unknown>;
+      const roleVal =
+        typeof s.role === 'string' && VALID_LANE_ROLES.has(s.role as LaneRole)
+          ? (s.role as LaneRole)
+          : null;
+      if (!roleVal || seenEnemyRoles.has(roleVal)) continue;
+      seenEnemyRoles.add(roleVal);
+      const champRaw = typeof s.championId === 'string' ? s.championId.trim().toLowerCase() : '';
+      const championId = CHAMP_ID_RE.test(champRaw) ? champRaw : undefined;
+      enemyStatsOut.push({
+        role: roleVal,
+        nickname: cleanText(s.nickname, 40),
+        ...(championId ? { championId } : {}),
+        kills: clampNonNegInt(s.kills, 100),
+        deaths: clampNonNegInt(s.deaths, 100),
+        assists: clampNonNegInt(s.assists, 150),
+        gold: clampNonNegInt(s.gold, 250000),
+        damageDealt: clampNonNegInt(s.damageDealt, 500000),
+        damageTaken: clampNonNegInt(s.damageTaken, 500000),
         turretDamage: clampNonNegInt(s.turretDamage, 200000),
       });
     }
@@ -431,10 +508,17 @@ function sanitizeMatchRecord(raw: Record<string, unknown>, idOverride?: string):
     ...(tournament ? { tournament } : {}),
     playedAt,
     format,
+    ourSide,
+    blueBans,
+    redBans,
     result,
-    score: cleanText(raw.score, 20) || (result === 'win' ? '1:0' : '0:1'),
+    score: scoreStr,
+    ...(scoreOur !== undefined ? { scoreOur } : {}),
+    ...(scoreEnemy !== undefined ? { scoreEnemy } : {}),
+    ...(duration ? { duration } : {}),
     ...(notes ? { notes } : {}),
     playerStats: statsOut,
+    ...(enemyStatsOut.length > 0 ? { enemyStats: enemyStatsOut } : {}),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : nowIso,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : nowIso,
   };
@@ -1667,15 +1751,26 @@ async function sendPlayerProfileCard(
   const allMatches = Object.values(syncStore.matches);
   const stats = computePlayerStats(playerId, allMatches);
   const statsText = formatPlayerStatsLines(stats);
-  const label = known
-    ? known.displayLabel
-    : formatAuthProfileLabel({
-        playerId,
-        role: defaultPlayer?.role || fallbackRole || 'flex',
-        nickname: defaultPlayer?.nickname || fallbackNickname || playerId,
-      });
+  const roleMap: Record<RoleValue, string> = {
+    top: 'Top',
+    jungle: 'Jungle',
+    mid: 'Mid',
+    adc: 'Adc',
+    sup: 'Sup',
+    sub: 'Mid',
+    flex: 'Flex',
+  };
+  const displayNick = known?.nickname || defaultPlayer?.nickname || fallbackNickname || playerId;
+  const displayRole = known
+    ? known.displayLabel.split('|')[0].trim()
+    : roleMap[defaultPlayer?.role || fallbackRole || 'flex'] || 'Flex';
 
-  const captionHtml = [`🎮 <b>${escapeHtml(label)}</b>`, '', escapeHtml(statsText)].join('\n');
+  const captionHtml = [
+    `Ник: <b>${escapeHtml(displayNick)}</b>`,
+    `Роль: <b>${escapeHtml(displayRole)}</b>`,
+    '',
+    escapeHtml(statsText),
+  ].join('\n');
 
   await telegramApiCall(token, 'sendChatAction', {
     chat_id: chatId,
@@ -2621,21 +2716,27 @@ async function runTelegramPollingLoop() {
     if (typeof uname === 'string') cachedBotUsername = uname;
   }
 
-  // Register clean bot command menu in Telegram
-  await telegramApiCall(
-    token,
-    'setMyCommands',
-    {
-      commands: [
-        { command: 'start', description: 'Регистрация в системе Iron Mantis' },
-        { command: 'info', description: 'Справочник команд' },
-        { command: 'profile', description: 'Статистика и пул игрока (@тег)' },
-        { command: 'myprofile', description: 'Моя статистика и пул' },
-        { command: 'notification', description: 'Личные уведомления о матчах' },
-      ],
-    },
-    8000
-  );
+  // Wipe old cached command menus across all scopes and register only the current commands
+  const botCommands = [
+    { command: 'start', description: 'Регистрация в системе Iron Mantis' },
+    { command: 'info', description: 'Справочник команд' },
+    { command: 'profile', description: 'Статистика и пул игрока (@тег)' },
+    { command: 'myprofile', description: 'Моя статистика и пул' },
+    { command: 'notification', description: 'Личные уведомления о матчах' },
+  ];
+  const { chatId: teamChatId } = getTelegramCredentials();
+  const scopes: Array<Record<string, unknown>> = [
+    { type: 'default' },
+    { type: 'all_private_chats' },
+    { type: 'all_group_chats' },
+  ];
+  if (teamChatId) {
+    scopes.push({ type: 'chat', chat_id: teamChatId });
+  }
+  for (const scope of scopes) {
+    await telegramApiCall(token, 'deleteMyCommands', { scope }, 6000);
+    await telegramApiCall(token, 'setMyCommands', { scope, commands: botCommands }, 6000);
+  }
 
   while (!syncLoopStopped) {
     const current = getTelegramCredentials();

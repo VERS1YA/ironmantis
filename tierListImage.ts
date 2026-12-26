@@ -54,11 +54,6 @@ function escapePango(raw: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function truncateLabel(name: string, maxLen = 11): string {
-  if (name.length <= maxLen) return name;
-  return name.slice(0, maxLen - 1).trimEnd() + '…';
-}
-
 function formatDateRu(iso?: string): string {
   const d = iso ? new Date(iso) : new Date();
   if (Number.isNaN(d.getTime())) return '';
@@ -214,18 +209,18 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
   const BADGE_W = 88;
   const ROW_PAD_X = 18;
   const ROW_PAD_Y = 16;
-  const COLS = 8;
-  const TILE_W = 102;
-  const TILE_GAP = 10;
-  const PORTRAIT_SZ = 82;
-  const TILE_H = 108;
+  const COLS = 9;
+  const TILE_W = 86;
+  const TILE_GAP = 12;
+  const PORTRAIT_SZ = 86;
+  const TILE_H = 86;
   const TIER_GAP = 10;
   const FOOTER_H = 54;
 
   const rowLayouts = TIER_ORDER.map((tier) => {
     const ids = input.tiers[tier] || [];
     const lines = Math.max(1, Math.ceil(ids.length / COLS));
-    const rowH = Math.max(118, ROW_PAD_Y * 2 + lines * TILE_H + (lines - 1) * TILE_GAP);
+    const rowH = Math.max(114, ROW_PAD_Y * 2 + lines * TILE_H + (lines - 1) * TILE_GAP);
     return { tier, ids, lines, rowH };
   });
 
@@ -377,19 +372,6 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
         input: portraitBuf,
         left: portraitX,
         top: tileY,
-      });
-
-      const labelText = truncateLabel(champ?.name || champId, 11);
-      const nameImg = await renderTextImage({
-        text: labelText,
-        color: '#E6EAEF',
-        bold: false,
-        fontSizePx: 14,
-      });
-      composites.push({
-        input: nameImg.input,
-        left: tileX + Math.round((TILE_W - nameImg.width) / 2),
-        top: tileY + PORTRAIT_SZ + 6,
       });
     }
   }

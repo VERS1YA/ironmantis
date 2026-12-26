@@ -472,7 +472,7 @@ export function RosterView({
         {/* Bottom-sheet Champion Picker Modal */}
         {canEditActive && pickerTier && (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/75 backdrop-blur-[2px]">
-            <div className="w-full max-w-2xl bg-[#12161B] rounded-t-2xl sm:rounded-2xl flex flex-col max-h-[85vh] overflow-hidden">
+            <div className="w-full max-w-4xl bg-[#12161B] rounded-t-2xl sm:rounded-2xl flex flex-col max-h-[88vh] overflow-hidden">
               <div className="flex items-center justify-between px-4 sm:px-5 py-3 shrink-0">
                 <div className="flex items-center gap-1 p-0.5 bg-[#0B0E11] rounded-lg">
                   {TIER_ORDER.map((t) => (
@@ -503,7 +503,6 @@ export function RosterView({
                 <div className="relative">
                   <Search className="w-4 h-4 text-[#7A8694] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    autoFocus
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Поиск..."
@@ -528,7 +527,7 @@ export function RosterView({
                 </div>
               </div>
 
-              <div className="p-3 sm:p-4 overflow-y-auto grid grid-cols-3 sm:grid-cols-4 gap-2">
+              <div className="p-2.5 sm:p-4 overflow-y-auto grid grid-cols-5 sm:grid-cols-7 md:grid-cols-8 lg:grid-cols-10 gap-1.5">
                 {filteredCatalog.map((champ) => {
                   const alreadyInThis = activePlayer.tiers[pickerTier].includes(champ.id);
                   const alreadyAny = assignedIds.has(champ.id);
@@ -542,16 +541,17 @@ export function RosterView({
                           addChampToTier(champ.id, pickerTier);
                         }
                       }}
-                      className={`flex flex-col items-center gap-1.5 p-2 rounded-xl text-center transition-colors ${
+                      title={champ.name}
+                      className={`flex flex-col items-center gap-1 p-1.5 rounded-lg text-center transition-colors ${
                         alreadyInThis
-                          ? 'bg-[#16A34A]/22 text-white'
+                          ? 'bg-[#16A34A]/24 ring-1 ring-[#22C55E]/50 text-white'
                           : alreadyAny
-                            ? 'bg-white/[0.03] text-[#9AA5B1]'
+                            ? 'bg-white/[0.03] text-[#83909E] opacity-75 hover:opacity-100'
                             : 'bg-[#0B0E11] text-[#E6EAEF] hover:bg-[#181D24]'
                       }`}
                     >
-                      <ChampionBadge champion={champ} size="sm" />
-                      <span className="text-[11px] font-medium truncate max-w-full">
+                      <ChampionBadge champion={champ} size="xs" />
+                      <span className="text-[10px] leading-tight font-medium truncate max-w-full">
                         {champ.name}
                       </span>
                     </button>

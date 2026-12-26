@@ -1,5 +1,12 @@
 import type { ComputedPlayerStats, MatchResultRecord } from '../types.ts';
 
+export function parseDurationSeconds(duration?: string): number {
+  if (!duration || typeof duration !== 'string') return 0;
+  const match = duration.trim().match(/^(\d{1,3}):([0-5]\d)$/);
+  if (!match) return 0;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
 export function computePlayerStats(
   playerId: string,
   matches: MatchResultRecord[]
@@ -31,12 +38,32 @@ export function computePlayerStats(
     if (entry.grade === 'S') sGradeCount += 1;
     if (entry.grade === 'A') aGradeCount += 1;
 
+    const durMin = parseDurationSeconds(match.duration) / 60;
+    const gpm =
+      entry.goldPerMin > 0
+        ? entry.goldPerMin
+        : durMin > 0 && entry.gold
+        ? entry.gold / durMin
+        : 0;
+    const dpm =
+      entry.damagePerMin > 0
+        ? entry.damagePerMin
+        : durMin > 0 && entry.damageDealt
+        ? entry.damageDealt / durMin
+        : 0;
+    const dtpm =
+      entry.damageTakenPerMin > 0
+        ? entry.damageTakenPerMin
+        : durMin > 0 && entry.damageTaken
+        ? entry.damageTaken / durMin
+        : 0;
+
     totalKills += Number(entry.kills) || 0;
     totalDeaths += Number(entry.deaths) || 0;
     totalAssists += Number(entry.assists) || 0;
-    sumGoldPerMin += Number(entry.goldPerMin) || 0;
-    sumDamagePerMin += Number(entry.damagePerMin) || 0;
-    sumDamageTakenPerMin += Number(entry.damageTakenPerMin) || 0;
+    sumGoldPerMin += Number(gpm) || 0;
+    sumDamagePerMin += Number(dpm) || 0;
+    sumDamageTakenPerMin += Number(dtpm) || 0;
     sumTurretDamage += Number(entry.turretDamage) || 0;
   }
 
