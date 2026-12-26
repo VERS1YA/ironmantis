@@ -1293,16 +1293,30 @@ async function sendScheduleNotificationsToSubscribers(
 }
 
 function getAppPublicUrl(): string {
-  const raw = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const raw = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
   try {
     const parsed = new URL(raw);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
       return parsed.origin;
     }
   } catch {
-    // APP_URL not configured
+    // APP_URL / RENDER_EXTERNAL_URL not configured
   }
   return '';
+}
+
+function createTelegramMagicLoginUrl(userKey: string): string | null {
+  const appUrl = getAppPublicUrl();
+  if (!appUrl) return null;
+  const freshToken = crypto.randomBytes(12).toString('hex');
+  syncStore.tgSessions[hashSessionToken(freshToken)] = {
+    tgUserKey: userKey,
+    updatedAt: new Date().toISOString(),
+  };
+  persistNow();
+  return `${appUrl}/?tg_login=${freshToken}`;
 }
 
 const authDeleteTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1850,24 +1864,24 @@ async function sendAlreadyRegisteredMessage(
   loginCode?: string
 ): Promise<void> {
   const label = formatAuthProfileLabel(existing);
-  const appUrl = getAppPublicUrl();
   const text = [
     '🤔 <b>Ваш аккаунт уже привязан</b>',
-    `Вы (${escapeHtml(label)}), пройти авторизацию на сайте?`,
+    `Профиль: <b>${escapeHtml(label)}</b>`,
+    'Нажмите кнопку ниже, чтобы обновить вход на сайте без повторного выбора роли.',
     'Если у вас возникли вопросы пишите @yeminnickolay',
   ].join('\n');
 
-  const button = loginCode
-    ? { text: '🟢 Подтвердить', callback_data: `reg:siteauth:${loginCode}` }
-    : appUrl
-    ? { text: '🟢 Подтвердить', url: appUrl }
-    : { text: '🟢 Подтвердить', callback_data: 'reg:siteauth:ok' };
+  const rows: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+  if (loginCode) {
+    rows.push([{ text: '🟢 Подтвердить вход', callback_data: `reg:siteauth:${loginCode}` }]);
+  }
+  rows.push([{ text: '🔄 Обновить', callback_data: 'reg:refresh' }]);
 
   await telegramApiCall(token, 'sendMessage', {
     chat_id: chatId,
     text,
     parse_mode: 'HTML',
-    reply_markup: { inline_keyboard: [[button]] },
+    reply_markup: { inline_keyboard: rows },
   });
 }
 
@@ -1971,16 +1985,20 @@ async function handleTelegramUpdate(
       schedulePersist();
     }
 
-    // Handle /start c_<code> deep-link from the website (single-use verified link!)
-    const codeMatch = text.match(/^\/start(?:@\w+)?\s+c_([a-f0-9]{12})$/i);
+    // Handle /start c_<code> or bare c_<code> deep-link from the website
+    const codeMatch = text.match(/^(?:\/start(?:@\w+)?\s+)?c_([a-f0-9]{12})$/i);
     if (isPrivate && codeMatch) {
       prunePendingCodes();
       const code = codeMatch[1].toLowerCase();
       const pending = pendingAuthCodes.get(code);
       if (!pending || pending.expiresAt <= Date.now()) {
+        if (existingLink && existingLink.playerId) {
+          await sendAlreadyRegisteredMessage(token, msgChatId, existingLink);
+          return;
+        }
         await telegramApiCall(token, 'sendMessage', {
           chat_id: msgChatId,
-          text: '⚠️ Ссылка для привязки устарела или уже использована. Откройте раздел «Игры» на сайте и сгенерируйте новую.',
+          text: '⚠️ Ссылка для привязки устарела или уже использована. Откройте сайт и нажмите «Войти через Telegram» или отправьте /start.',
         });
         return;
       }
@@ -2002,6 +2020,9 @@ async function handleTelegramUpdate(
           '🎉 Поздравляю! Ваш аккаунт привязан, вы можете получить доступ к командным функциям на сайте.',
           'Список доступных команд /info',
         ].join('\n'),
+        reply_markup: {
+          inline_keyboard: [[{ text: '🔄 Обновить вход на сайте', callback_data: 'reg:refresh' }]],
+        },
       });
       await Promise.all(
         updatedLobbies.map((l) => updateTelegramLobbyMessage(token, teamChatId, l))
@@ -2009,17 +2030,21 @@ async function handleTelegramUpdate(
       return;
     }
 
-    // Handle /start s_<code> login session deep-link from the website
-    const sessMatch = text.match(/^\/start(?:@\w+)?\s+s_([a-f0-9]{12})$/i);
+    // Handle /start s_<code> or bare s_<code> login session deep-link from the website
+    const sessMatch = text.match(/^(?:\/start(?:@\w+)?\s+)?s_([a-f0-9]{12})$/i);
     if (isPrivate && sessMatch) {
       prunePendingCodes();
       const code = sessMatch[1].toLowerCase();
       const sessToken = loginCodeToToken.get(code);
       const sess = sessToken ? pendingLoginSessions.get(sessToken) : undefined;
       if (!sess || sess.expiresAt <= Date.now()) {
+        if (existingLink && existingLink.playerId) {
+          await sendAlreadyRegisteredMessage(token, msgChatId, existingLink);
+          return;
+        }
         await telegramApiCall(token, 'sendMessage', {
           chat_id: msgChatId,
-          text: '⚠️ Ссылка для входа устарела. Нажмите «Авторизация через Telegram» на сайте, чтобы получить новую.',
+          text: '⚠️ Ссылка для входа устарела. Откройте сайт и нажмите «Войти через Telegram» или отправьте /start в боте.',
         });
         return;
       }
@@ -2040,8 +2065,37 @@ async function handleTelegramUpdate(
       sess.tgUserKey = userKey;
       const existing = syncStore.playerLinks[userKey];
       if (existing && existing.playerId) {
-        sess.status = 'awaiting_role';
-        await sendAlreadyRegisteredMessage(token, msgChatId, existing, code);
+        if (sess.siteUid && existing.siteUid !== sess.siteUid) {
+          existing.siteUid = sess.siteUid;
+        }
+        if (tgUsername) existing.tgUsername = tgUsername;
+        existing.updatedAt = new Date().toISOString();
+        sess.status = 'linked';
+        sess.profile = {
+          tgUserKey: userKey,
+          playerId: existing.playerId,
+          nickname: existing.nickname,
+          role: existing.role,
+          tgName: existing.tgName || tgName,
+        };
+        syncStore.tgSessions[hashSessionToken(sess.token)] = {
+          tgUserKey: userKey,
+          updatedAt: new Date().toISOString(),
+        };
+        persistNow();
+
+        const appUrl = getAppPublicUrl();
+        const rows: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+        if (appUrl) {
+          rows.push([{ text: '🌐 Перейти на сайт', url: appUrl }]);
+        }
+        rows.push([{ text: '🔄 Обновить', callback_data: 'reg:refresh' }]);
+        await telegramApiCall(token, 'sendMessage', {
+          chat_id: msgChatId,
+          text: `✅ Вход подтверждён для <b>${escapeHtml(formatAuthProfileLabel(existing))}</b>. Вернитесь на сайт — вы уже авторизованы!`,
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: rows },
+        });
         return;
       }
       sess.status = 'awaiting_role';
@@ -2338,7 +2392,75 @@ async function handleTelegramUpdate(
       return;
     }
 
-    // 2b) Already-registered site auth confirmation (reg:siteauth:<code>)
+    // 2b) Already-registered site auth confirmation & one-tap refresh (reg:refresh / reg:siteauth:<code>)
+    if (rawData === 'reg:refresh') {
+      if (!isPrivate) {
+        await telegramApiCall(token, 'answerCallbackQuery', {
+          callback_query_id: cb.id,
+          text: 'Откройте личный чат с ботом и нажмите «Обновить»',
+          show_alert: true,
+        });
+        return;
+      }
+      const existing = syncStore.playerLinks[userKey];
+      if (!existing || !existing.playerId) {
+        await telegramApiCall(token, 'answerCallbackQuery', {
+          callback_query_id: cb.id,
+          text: 'Сначала завершите регистрацию через /start',
+          show_alert: true,
+        });
+        return;
+      }
+
+      if (tgUsername) existing.tgUsername = tgUsername;
+      existing.updatedAt = new Date().toISOString();
+
+      // Also complete any active pending login session waiting for this player
+      for (const sess of pendingLoginSessions.values()) {
+        if (sess.tgUserKey === userKey && sess.status !== 'linked' && sess.expiresAt > Date.now()) {
+          sess.status = 'linked';
+          sess.profile = {
+            tgUserKey: userKey,
+            playerId: existing.playerId,
+            nickname: existing.nickname,
+            role: existing.role,
+            tgName: existing.tgName || tgName,
+          };
+          syncStore.tgSessions[hashSessionToken(sess.token)] = {
+            tgUserKey: userKey,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      }
+
+      const magicUrl = createTelegramMagicLoginUrl(userKey);
+      await telegramApiCall(token, 'answerCallbackQuery', {
+        callback_query_id: cb.id,
+        text: magicUrl ? 'Ссылка входа обновлена!' : 'Сессия обновлена!',
+      });
+
+      const rows: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+      if (magicUrl) {
+        rows.push([{ text: '🌐 Войти на сайт', url: magicUrl }]);
+      }
+      rows.push([{ text: '🔄 Обновить', callback_data: 'reg:refresh' }]);
+
+      const textOut = magicUrl
+        ? `✅ Вход обновлён для <b>${escapeHtml(formatAuthProfileLabel(existing))}</b>.\nНажмите «Войти на сайт» — повторно выбирать роль не нужно.`
+        : `✅ Профиль <b>${escapeHtml(formatAuthProfileLabel(existing))}</b> подтверждён. Откройте сайт и нажмите «Войти через Telegram».`;
+
+      if (typeof cb.message.message_id === 'number') {
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: cbChatId,
+          message_id: cb.message.message_id,
+          text: textOut,
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: rows },
+        });
+      }
+      return;
+    }
+
     const siteAuthMatch = rawData.match(/^reg:siteauth:([a-f0-9]{12}|ok)$/);
     if (siteAuthMatch) {
       const code = siteAuthMatch[1];
@@ -2351,23 +2473,31 @@ async function handleTelegramUpdate(
         });
         return;
       }
-      if (code === 'ok') {
-        await telegramApiCall(token, 'answerCallbackQuery', {
-          callback_query_id: cb.id,
-          text: 'Откройте сайт и нажмите «Войти через Telegram»',
-          show_alert: true,
-        });
-        return;
-      }
       prunePendingCodes();
-      const sessToken = loginCodeToToken.get(code);
+      const sessToken = code === 'ok' ? undefined : loginCodeToToken.get(code);
       const sess = sessToken ? pendingLoginSessions.get(sessToken) : undefined;
       if (!sess || sess.expiresAt <= Date.now()) {
+        // Fallback smoothly to one-tap magic login link instead of a dead error
+        const magicUrl = isPrivate ? createTelegramMagicLoginUrl(userKey) : null;
         await telegramApiCall(token, 'answerCallbackQuery', {
           callback_query_id: cb.id,
-          text: 'Ссылка входа устарела — откройте сайт и запросите новую',
-          show_alert: true,
+          text: magicUrl ? 'Создана новая ссылка для входа!' : 'Откройте личный чат с ботом',
+          show_alert: !magicUrl,
         });
+        if (magicUrl && typeof cb.message.message_id === 'number') {
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: cbChatId,
+            message_id: cb.message.message_id,
+            text: `✅ Вход обновлён для <b>${escapeHtml(formatAuthProfileLabel(existing))}</b>.\nНажмите «Войти на сайт» — повторно выбирать роль не нужно.`,
+            parse_mode: 'HTML',
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: '🌐 Войти на сайт', url: magicUrl }],
+                [{ text: '🔄 Обновить', callback_data: 'reg:refresh' }],
+              ],
+            },
+          });
+        }
         return;
       }
       if (sess.siteUid && existing.siteUid !== sess.siteUid) {
@@ -2396,14 +2526,17 @@ async function handleTelegramUpdate(
       });
       if (typeof cb.message.message_id === 'number') {
         const appUrl = getAppPublicUrl();
+        const rows: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+        if (appUrl) {
+          rows.push([{ text: '🌐 Перейти на сайт', url: appUrl }]);
+        }
+        rows.push([{ text: '🔄 Обновить', callback_data: 'reg:refresh' }]);
         await telegramApiCall(token, 'editMessageText', {
           chat_id: cbChatId,
           message_id: cb.message.message_id,
           text: `✅ Авторизация подтверждена для <b>${escapeHtml(formatAuthProfileLabel(existing))}</b>. Вернитесь на сайт!`,
           parse_mode: 'HTML',
-          reply_markup: appUrl
-            ? { inline_keyboard: [[{ text: '🌐 Перейти на сайт', url: appUrl }]] }
-            : { inline_keyboard: [] },
+          reply_markup: { inline_keyboard: rows },
         });
       }
       return;

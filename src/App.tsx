@@ -268,8 +268,10 @@ function AppShell() {
     const res = await verifyTelegramSession(token);
     if (res.state === 'valid' && res.profile) {
       setTgSessionValid(true);
+      setTgSessionToken(token);
       setTgSessionProfile(res.profile);
       try {
+        window.localStorage.setItem('iron_mantis_tg_token', token);
         window.localStorage.setItem('iron_mantis_tg_profile', JSON.stringify(res.profile));
       } catch {
         // storage unavailable
@@ -347,9 +349,20 @@ function AppShell() {
       if (list) setMatches(list);
     });
     try {
-      const savedToken = window.localStorage.getItem('iron_mantis_tg_token');
-      if (savedToken) {
-        void checkStoredTelegramSession(savedToken);
+      const params = new URLSearchParams(window.location.search);
+      const urlLoginToken = (params.get('tg_login') || '').trim().toLowerCase();
+      if (/^[a-f0-9]{24}$/.test(urlLoginToken)) {
+        params.delete('tg_login');
+        const nextQuery = params.toString();
+        const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', cleanUrl);
+        window.localStorage.setItem('iron_mantis_tg_token', urlLoginToken);
+        void checkStoredTelegramSession(urlLoginToken);
+      } else {
+        const savedToken = window.localStorage.getItem('iron_mantis_tg_token');
+        if (savedToken) {
+          void checkStoredTelegramSession(savedToken);
+        }
       }
     } catch {
       // storage unavailable

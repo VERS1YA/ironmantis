@@ -270,7 +270,44 @@ export function TelegramAuthModal({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  setAuthCode(null);
+                  void startStandaloneSession();
+                }}
+                className="w-full py-2.5 px-3 rounded-[2px] bg-[#2AABEE] hover:bg-[#229ED9] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                Войти / обновить через Telegram (без выбора роли)
+              </button>
+
+              {!loading && loginSession?.ok && loginSession.deepLink && (
+                <div className="bg-[#111315] border border-[#262A30] rounded-[2px] p-3 space-y-2">
+                  <a
+                    href={loginSession.deepLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2 px-3 rounded-[2px] bg-[#15181C] border border-[#2AABEE]/50 hover:border-[#2AABEE] text-sky-200 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <TelegramIcon className="w-4 h-4 shrink-0" />
+                    Открыть @{loginSession.botUsername || botUsername || 'ironmantis_bot'}
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  </a>
+                  <div className="text-[11px] text-[#8E95A0] text-center leading-relaxed">
+                    Уже привязаны в боте? Просто откройте бота и нажмите «🔄 Обновить».
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-[#262A30] space-y-2">
+              <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#5F6670]">
+                Или выбрать профиль для первой привязки
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
               {players.map((p) => {
                 const roleKey: LobbyRole = p.isSub ? 'sub' : p.role;
                 const active = selectedPlayerId === p.id;
@@ -305,6 +342,7 @@ export function TelegramAuthModal({
                   </button>
                 );
               })}
+              </div>
             </div>
 
             {errorText && (
@@ -468,8 +506,22 @@ export function TelegramAuthModal({
                 <div className="flex items-center justify-center gap-2 text-[11px] text-[#8E95A0]">
                   <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
                   {loginStatus === 'awaiting_role'
-                    ? 'Выберите свою роль в боте…'
+                    ? 'Подтвердите вход в боте…'
                     : 'Ожидаю подтверждения в Telegram…'}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#1E2227]">
+                  <span className="text-[10px] text-[#5F6670]">
+                    Уже зарегистрированы? В боте нажмите «🔄 Обновить»
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void startStandaloneSession()}
+                    className="inline-flex items-center gap-1 text-[10px] font-mono text-sky-300 hover:text-sky-200 shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Обновить
+                  </button>
                 </div>
               </div>
             )}
