@@ -88,6 +88,13 @@ const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
   { id: 'sandbox', label: 'Карта', Icon: Map },
 ];
 
+const BOTTOM_NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
+  { id: 'home', label: 'Главная', Icon: Home },
+  { id: 'matches', label: 'Матчи', Icon: Trophy },
+  { id: 'roster', label: 'Состав', Icon: Users },
+  { id: 'sandbox', label: 'Карта', Icon: Map },
+];
+
 function createEmptyActiveDraft(): ActiveDraftState {
   return {
     name: '',
@@ -329,7 +336,7 @@ function AppShell() {
       ([sharedEvent, serverEvent]) => {
         const sharedTime = sharedEvent?.updatedAt ? new Date(sharedEvent.updatedAt).getTime() || 0 : 0;
         const serverTime = serverEvent?.updatedAt ? new Date(serverEvent.updatedAt).getTime() || 0 : 0;
-        const best = serverEvent && serverTime >= sharedTime ? serverEvent : sharedEvent;
+        const best = serverEvent && serverTime + 10000 >= sharedTime ? serverEvent : sharedEvent;
         if (best) {
           setEvent(best);
           localStore.setEvent(best);
@@ -444,7 +451,8 @@ function AppShell() {
         ]);
         const sharedTime = sharedEvent?.updatedAt ? new Date(sharedEvent.updatedAt).getTime() || 0 : 0;
         const serverTime = serverEvent?.updatedAt ? new Date(serverEvent.updatedAt).getTime() || 0 : 0;
-        const bestEvent = serverEvent && serverTime >= sharedTime ? serverEvent : sharedEvent;
+        const bestEvent =
+          serverEvent && serverTime + 10000 >= sharedTime ? serverEvent : sharedEvent;
         if (bestEvent) {
           setEvent(bestEvent);
           localStore.setEvent(bestEvent);
@@ -842,16 +850,33 @@ function AppShell() {
           </nav>
 
           <div className="flex items-center shrink-0">
-            {user ? (
+            {myTelegramLink?.playerId || user ? (
               <button
-                onClick={() => setDrawerOpen(true)}
-                aria-label="Профиль"
-                title={user.displayName || user.email || 'Аккаунт'}
+                onClick={() => {
+                  const targetPlayerId =
+                    myTelegramLink?.playerId ||
+                    players.find((p) => {
+                      const first = (user?.displayName || '').trim().split(/\s+/)[0]?.toLowerCase();
+                      return Boolean(first && p.nickname.toLowerCase() === first);
+                    })?.id;
+                  if (targetPlayerId) {
+                    handleOpenPlayer(targetPlayerId);
+                  } else {
+                    setDrawerOpen(true);
+                  }
+                }}
+                aria-label="Открыть свой профиль"
+                title={
+                  myTelegramLink?.nickname ||
+                  user?.displayName ||
+                  user?.email ||
+                  'Мой профиль'
+                }
                 className="w-10 h-10 sm:w-auto sm:h-9 sm:px-3 inline-flex items-center justify-center gap-2 text-xs font-medium text-[#E6EAEF] bg-white/8 hover:bg-white/14 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <UserCircle2 className="w-5 h-5 sm:w-4 sm:h-4 text-[#22C55E]" />
                 <span className="hidden sm:inline max-w-[120px] truncate">
-                  {user.displayName?.split(' ')[0] || 'Аккаунт'}
+                  {myTelegramLink?.nickname || user?.displayName?.split(' ')[0] || 'Профиль'}
                 </span>
               </button>
             ) : (
@@ -1015,17 +1040,16 @@ function AppShell() {
 
       <nav
         aria-label="Мобильная навигация"
-        className={`md:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] bg-[#0E1217]/95 backdrop-blur-md grid ${
-          isTeamMember ? 'grid-cols-6' : 'grid-cols-5'
-        }`}
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] bg-[#0E1217]/95 backdrop-blur-md border-t border-white/6 grid grid-cols-4"
       >
-        {visibleNavItems.map(({ id, label, Icon }) => {
+        {BOTTOM_NAV_ITEMS.map(({ id, label, Icon }) => {
           const active = activeTab === id;
           return (
             <button
               key={id}
               onClick={() => handleNavigate(id)}
               aria-label={label}
+              aria-current={active ? 'page' : undefined}
               className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
                 active ? 'text-[#22C55E]' : 'text-[#83909E] hover:text-white'
               }`}

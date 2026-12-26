@@ -11,8 +11,8 @@ export const DEFAULT_EVENT: EventInfo = {
   title: 'Mantis Cup Season 4 · BO3',
   category: 'tournament',
   scheduledAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000 + 3 * 60 * 60 * 1000).toISOString(),
-  place: 'EU Server · Blue Side',
-  details: 'Полуфинал верхней сетки против Obsidian Wolves',
+  opponent: 'Obsidian Wolves',
+  details: 'Полуфинал верхней сетки',
 };
 
 export const DEFAULT_MATCH: MatchInfo = {

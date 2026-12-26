@@ -7,17 +7,14 @@ import {
   Check,
   Clock,
   Edit3,
-  HelpCircle,
   Link2,
   Loader2,
   LogIn,
-  MapPin,
   Plus,
   RefreshCw,
   Send,
   ShieldCheck,
   Shuffle,
-  Swords,
   Trash2,
   Users,
   X,
@@ -26,14 +23,12 @@ import type {
   LobbyRole,
   LobbyRsvp,
   LobbyRsvpResponse,
-  LobbySide,
-  LobbyStatus,
   MatchLobby,
   PlayerProfile,
   TelegramPlayerLink,
   TelegramReactionsMap,
 } from '../types';
-import { LOBBY_SIDE_LABELS, LOBBY_STATUS_LABELS, ROLE_SHORT } from '../types';
+import { ROLE_SHORT } from '../types';
 import type { TelegramNotifyResult } from '../lib/telegram';
 import { PlayerAvatar } from './PlayerAvatar';
 import { RoleIcon } from './RoleIcon';
@@ -70,36 +65,42 @@ interface LobbyViewProps {
   ) => Promise<TelegramNotifyResult | null>;
 }
 
-const FORMAT_OPTIONS: MatchLobby['format'][] = ['BO1', 'BO3', 'BO5', 'BO7'];
-const SIDE_OPTIONS: LobbySide[] = ['blue', 'red', 'any'];
-const STATUS_OPTIONS: LobbyStatus[] = ['scheduled', 'ready', 'finished', 'cancelled'];
-const SLOT_ROLES: LobbyRole[] = ['top', 'jungle', 'mid', 'adc', 'sup', 'sub'];
-const ROLE_OPTIONS: LobbyRole[] = ['top', 'jungle', 'mid', 'adc', 'sup', 'sub', 'flex'];
+const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
 
-function toLocalDatetimeInput(iso: string): string {
+function toMskDatetimeInput(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const offset = d.getTimezoneOffset() * 60000;
-  return new Date(d.getTime() - offset).toISOString().slice(0, 16);
+  return new Date(d.getTime() + MSK_OFFSET_MS).toISOString().slice(0, 16);
+}
+
+function fromMskDatetimeInput(value: string): string | null {
+  if (!value) return null;
+  const parsed = new Date(`${value}:00+03:00`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
 }
 
 function getDefaultScheduledIso(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  d.setHours(20, 0, 0, 0);
-  return d.toISOString();
+  const nowMsk = new Date(Date.now() + MSK_OFFSET_MS);
+  nowMsk.setUTCDate(nowMsk.getUTCDate() + 1);
+  const datePart = nowMsk.toISOString().slice(0, 10);
+  const d = new Date(`${datePart}T20:00:00+03:00`);
+  return Number.isNaN(d.getTime()) ? new Date(Date.now() + 86400000).toISOString() : d.toISOString();
 }
 
 function formatLobbyDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return new Intl.DateTimeFormat('ru-RU', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(d);
+  return (
+    new Intl.DateTimeFormat('ru-RU', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Europe/Moscow',
+    }).format(d) + ' МСК'
+  );
 }
 
 function formatShortCountdown(iso: string, now: number): string | null {
@@ -120,32 +121,6 @@ function getRoleShortLabel(role: LobbyRole): string {
   return ROLE_SHORT[role];
 }
 
-function getStatusStyle(status: LobbyStatus): string {
-  switch (status) {
-    case 'ready':
-      return 'bg-emerald-500/20 text-[#4ADE80]';
-    case 'cancelled':
-      return 'bg-red-500/18 text-red-300';
-    case 'finished':
-      return 'bg-white/8 text-[#9AA5B1]';
-    case 'scheduled':
-    default:
-      return 'bg-[#16A34A]/18 text-[#4ADE80]';
-  }
-}
-
-function getSideStyle(side: LobbySide): string {
-  if (side === 'blue') return 'bg-sky-500/18 text-sky-300';
-  if (side === 'red') return 'bg-rose-500/18 text-rose-300';
-  return 'bg-white/8 text-[#9AA5B1]';
-}
-
-function getRsvpChipStyle(response: LobbyRsvpResponse): string {
-  if (response === 'in') return 'bg-[#16A34A]/18 text-[#86EFAC]';
-  if (response === 'maybe') return 'bg-amber-500/18 text-amber-200';
-  return 'bg-white/6 text-[#83909E] line-through decoration-[#83909E]/60';
-}
-
 function LobbyRoleIcon({ role, className }: { role: LobbyRole; className?: string }) {
   if (role === 'flex') {
     return <Shuffle className={className} />;
@@ -162,8 +137,7 @@ interface UnifiedAttendee {
   playerId?: string;
   tgUserKey?: string;
   tgName?: string;
-  tgSource?: 'reaction' | 'button';
-  emoji?: string;
+  isLinked: boolean;
 }
 
 interface LinkingTarget {
@@ -195,7 +169,6 @@ export function LobbyView({
   onRsvpLobby,
 }: LobbyViewProps) {
   const [now, setNow] = useState(Date.now());
-  const [filter, setFilter] = useState<'upcoming' | 'all'>('upcoming');
   const [editingLobby, setEditingLobby] = useState<MatchLobby | null>(null);
   const [isNewModal, setIsNewModal] = useState(false);
   const [notifyOnSave, setNotifyOnSave] = useState(true);
@@ -204,7 +177,6 @@ export function LobbyView({
   const [linkingTarget, setLinkingTarget] = useState<LinkingTarget | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshingTg, setRefreshingTg] = useState(false);
-  const [roleDrafts, setRoleDrafts] = useState<Record<string, LobbyRole>>({});
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const myTelegramLink = useMemo(() => {
@@ -247,6 +219,7 @@ export function LobbyView({
   };
 
   const defaultUserDisplayName = useMemo(() => {
+    if (myTelegramLink?.nickname) return myTelegramLink.nickname;
     if (!user) return 'Игрок';
     const raw = (user.displayName || '').trim();
     const firstWord = raw.split(/\s+/)[0] || '';
@@ -255,9 +228,10 @@ export function LobbyView({
     );
     if (matched) return matched.nickname;
     return (raw || user.email?.split('@')[0] || 'Игрок').slice(0, 40);
-  }, [user, players]);
+  }, [myTelegramLink, user, players]);
 
   const defaultUserRole = useMemo<LobbyRole>(() => {
+    if (myTelegramLink?.role) return myTelegramLink.role;
     if (!user) return 'flex';
     const firstWord = (user.displayName || '').trim().split(/\s+/)[0]?.toLowerCase() || '';
     const matched = players.find((p) => firstWord && p.nickname.toLowerCase() === firstWord);
@@ -265,39 +239,35 @@ export function LobbyView({
       return matched.isSub ? 'sub' : matched.role;
     }
     return 'flex';
-  }, [user, players]);
+  }, [myTelegramLink, user, players]);
 
   const visibleLobbies = useMemo(() => {
-    const sorted = [...lobbies].sort((a, b) => {
-      const aActive = a.status === 'scheduled' || a.status === 'ready';
-      const bActive = b.status === 'scheduled' || b.status === 'ready';
-      if (aActive !== bActive) return aActive ? -1 : 1;
+    return [...lobbies].sort((a, b) => {
+      const aClosed = a.status === 'cancelled' || a.status === 'finished';
+      const bClosed = b.status === 'cancelled' || b.status === 'finished';
+      if (aClosed !== bClosed) return aClosed ? 1 : -1;
       return new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime();
     });
-    if (filter === 'all') return sorted;
-    return sorted.filter((l) => l.status === 'scheduled' || l.status === 'ready');
-  }, [lobbies, filter]);
+  }, [lobbies]);
 
   const findPlayerForEntry = (entry: UnifiedAttendee): PlayerProfile | undefined => {
     if (entry.playerId) {
       const byId = players.find((p) => p.id === entry.playerId);
       if (byId) return byId;
     }
-    return players.find(
-      (p) => p.nickname.toLowerCase() === entry.displayName.toLowerCase()
-    );
+    return players.find((p) => p.nickname.toLowerCase() === entry.displayName.toLowerCase());
   };
 
   const openCreateModal = () => {
     const draft: MatchLobby = {
       id: `lobby_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       ownerId: user?.uid || '',
-      title: 'Скрим Iron Mantis',
+      title: '',
       opponent: '',
       format: 'BO3',
       side: 'any',
       scheduledAt: getDefaultScheduledIso(),
-      place: 'Discord / EU',
+      place: '',
       notes: '',
       status: 'scheduled',
       rsvps: [],
@@ -309,7 +279,7 @@ export function LobbyView({
 
   const openEditModal = (lobby: MatchLobby) => {
     setIsNewModal(false);
-    setNotifyOnSave(true);
+    setNotifyOnSave(false);
     setEditingLobby({ ...lobby });
   };
 
@@ -320,10 +290,13 @@ export function LobbyView({
     try {
       const cleaned: MatchLobby = {
         ...editingLobby,
-        title: editingLobby.title.trim().slice(0, 100) || 'Матч',
-        opponent: (editingLobby.opponent || '').trim().slice(0, 80),
-        place: (editingLobby.place || '').trim().slice(0, 80),
-        notes: (editingLobby.notes || '').trim().slice(0, 300),
+        title: editingLobby.title.trim().slice(0, 100) || 'Игра',
+        opponent: '',
+        format: editingLobby.format || 'BO3',
+        side: editingLobby.side || 'any',
+        place: '',
+        notes: '',
+        status: editingLobby.status || 'scheduled',
       };
       const res = await onSaveLobby(cleaned, isNewModal, notifyOnSave);
       setEditingLobby(null);
@@ -331,8 +304,8 @@ export function LobbyView({
         showTgResult(
           res,
           isNewModal
-            ? 'Игра создана и отправлена в Telegram с кнопками ролей'
-            : 'Игра обновлена в Telegram'
+            ? 'Игра создана и отправлена в Telegram'
+            : 'Игра обновлена и отправлена в Telegram'
         );
       } else {
         setToast({
@@ -353,7 +326,7 @@ export function LobbyView({
       const res = await onDeleteLobby(id, notifyOnDelete);
       setDeletingLobby(null);
       if (notifyOnDelete) {
-        showTgResult(res, 'Игра удалена, уведомление об отмене отправлено в Telegram');
+        showTgResult(res, 'Игра удалена, уведомление отправлено в Telegram');
       } else {
         setToast({ kind: 'ok', text: 'Игра удалена' });
       }
@@ -362,12 +335,12 @@ export function LobbyView({
     }
   };
 
-  const handleManualReminder = async (lobby: MatchLobby) => {
+  const handleSendToTelegram = async (lobby: MatchLobby) => {
     if (!isAdmin) return;
     setBusyId(`remind_${lobby.id}`);
     try {
       const res = await onSendReminder(lobby);
-      showTgResult(res, 'Отправлено в Telegram с кнопками ролей и статуса');
+      showTgResult(res, 'Отправлено в Telegram с кнопками 🟢 / 🟠 / 🔴');
     } finally {
       setBusyId(null);
     }
@@ -409,12 +382,10 @@ export function LobbyView({
       setToast({ kind: 'warn', text: 'Подтвердите почту Google-аккаунта для отметки' });
       return;
     }
-    const existing = lobby.rsvps?.find((r) => r.userId === user.uid);
-    const chosenRole = roleDrafts[lobby.id] || existing?.role || defaultUserRole;
     const rsvp: LobbyRsvp = {
       userId: user.uid,
-      displayName: existing?.displayName || defaultUserDisplayName,
-      role: chosenRole,
+      displayName: defaultUserDisplayName,
+      role: defaultUserRole,
       response,
       updatedAt: new Date().toISOString(),
     };
@@ -422,9 +393,9 @@ export function LobbyView({
     try {
       const res = await onRsvpLobby(lobby.id, rsvp, tgConfigured);
       if (tgConfigured && res) {
-        showTgResult(res, 'Статус обновлён и синхронизирован с Telegram');
+        showTgResult(res, 'Ответ сохранён и синхронизирован с Telegram');
       } else {
-        setToast({ kind: 'ok', text: 'Ваш статус сохранён' });
+        setToast({ kind: 'ok', text: 'Ваш ответ сохранён' });
       }
     } finally {
       setBusyId(null);
@@ -440,19 +411,15 @@ export function LobbyView({
           <h1 className="font-display text-xl sm:text-2xl font-bold tracking-wide text-white">
             Игры
           </h1>
-          <span className="text-xs font-mono text-[#7A8694] tabular-nums">
-            {lobbies.length}
-          </span>
+          <span className="text-xs font-mono text-[#7A8694] tabular-nums">{lobbies.length}</span>
           <span
             title={
               tgConfigured
-                ? 'Синхронизация ролей и реакций Telegram включена'
+                ? 'Синхронизация ответов с Telegram включена'
                 : 'Telegram-бот ещё не настроен на сервере'
             }
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${
-              tgConfigured
-                ? 'bg-sky-500/18 text-sky-300'
-                : 'bg-white/6 text-[#7A8694]'
+              tgConfigured ? 'bg-sky-500/18 text-sky-300' : 'bg-white/6 text-[#7A8694]'
             }`}
           >
             <Send className="w-3 h-3" />
@@ -464,8 +431,8 @@ export function LobbyView({
                 type="button"
                 onClick={handleManualSync}
                 disabled={refreshingTg}
-                title="Обновить реакции из Telegram"
-                aria-label="Обновить реакции из Telegram"
+                title="Обновить ответы из Telegram"
+                aria-label="Обновить ответы из Telegram"
                 className="w-7 h-7 inline-flex items-center justify-center rounded-md text-[#9AA5B1] hover:text-sky-300 hover:bg-white/8 transition-colors disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshingTg ? 'animate-spin' : ''}`} />
@@ -490,40 +457,15 @@ export function LobbyView({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="inline-flex bg-[#12161B] rounded-lg p-0.5 text-xs">
-            <button
-              onClick={() => setFilter('upcoming')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                filter === 'upcoming'
-                  ? 'bg-[#181D24] text-white'
-                  : 'text-[#83909E] hover:text-white'
-              }`}
-            >
-              Актуальные
-            </button>
-            <button
-              onClick={() => setFilter('all')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                filter === 'all'
-                  ? 'bg-[#181D24] text-white'
-                  : 'text-[#83909E] hover:text-white'
-              }`}
-            >
-              Все
-            </button>
-          </div>
-
-          {isAdmin && (
-            <button
-              onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg transition-colors whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Создать</span>
-            </button>
-          )}
-        </div>
+        {isAdmin && (
+          <button
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Создать</span>
+          </button>
+        )}
       </div>
 
       {/* Inline Telegram delivery toast */}
@@ -560,42 +502,10 @@ export function LobbyView({
         <div className="bg-[#12161B] rounded-xl px-4 py-3 flex items-start gap-3 text-xs text-[#9AA5B1]">
           <Send className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
           <p className="leading-relaxed">
-            Чтобы уведомления приходили в Telegram, добавьте{' '}
+            Чтобы отправлять игры в Telegram, добавьте{' '}
             <span className="font-mono text-[#E6EAEF]">TELEGRAM_BOT_TOKEN</span> и{' '}
-            <span className="font-mono text-[#E6EAEF]">TELEGRAM_CHAT_ID</span> в разделе{' '}
-            <span className="text-[#E6EAEF]">Settings → Secrets</span> и перезапустите сервер.
+            <span className="font-mono text-[#E6EAEF]">TELEGRAM_CHAT_ID</span> в переменные окружения и перезапустите сервер.
           </p>
-        </div>
-      )}
-
-      {/* Saved TG-to-player links strip for admin */}
-      {isAdmin && Object.keys(tgPlayerLinks).length > 0 && (
-        <div className="bg-[#12161B] rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-2 text-[11px] text-[#9AA5B1]">
-          <span className="inline-flex items-center gap-1.5 text-[#C4CCD4] font-medium shrink-0">
-            <Link2 className="w-3.5 h-3.5 text-[#22C55E]" />
-            Привязанные TG:
-          </span>
-          {Object.values(tgPlayerLinks).map((link) => (
-            <button
-              key={link.tgUserKey}
-              type="button"
-              onClick={() =>
-                setLinkingTarget({
-                  tgUserKey: link.tgUserKey,
-                  tgName: link.tgName || link.nickname,
-                  currentPlayerId: link.playerId,
-                })
-              }
-              title="Изменить привязку"
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#0B0E11] hover:bg-[#181D24] text-[#E6EAEF] transition-colors"
-            >
-              <LobbyRoleIcon role={link.role} className="w-3 h-3 text-[#22C55E]" />
-              <span>{link.nickname}</span>
-              {link.tgName && link.tgName !== link.nickname && (
-                <span className="text-[#6B7685]">({link.tgName})</span>
-              )}
-            </button>
-          ))}
         </div>
       )}
 
@@ -605,15 +515,11 @@ export function LobbyView({
           <div className="w-12 h-12 rounded-2xl bg-[#181D24] mx-auto flex items-center justify-center">
             <CalendarClock className="w-6 h-6 text-[#22C55E]" />
           </div>
-          <div className="font-display text-lg font-semibold text-white">
-            {filter === 'upcoming' && lobbies.length > 0
-              ? 'Нет активных игр'
-              : 'Игр пока нет'}
-          </div>
+          <div className="font-display text-lg font-semibold text-white">Игр пока нет</div>
           <p className="text-xs text-[#83909E] max-w-xs mx-auto">
             {isAdmin
-              ? 'Создайте матч или скрим — сообщение уйдёт в Telegram с кнопками ролей и статуса.'
-              : 'Когда капитан запланирует матч, он появится здесь.'}
+              ? 'Создайте игру и отправьте её в Telegram с кнопками 🟢 Буду, 🟠 Возможно, 🔴 Нет.'
+              : 'Когда администратор запланирует игру, она появится здесь.'}
           </p>
           {isAdmin && (
             <button
@@ -629,53 +535,94 @@ export function LobbyView({
         <div className="grid gap-3.5 sm:gap-4 lg:grid-cols-2">
           {visibleLobbies.map((lobby) => {
             const rsvps = lobby.rsvps || [];
-            const siteNames = new Set(rsvps.map((r) => r.displayName.toLowerCase()));
             const tgInfo = tgReactions[lobby.id];
             const hasTrackedMessage = Boolean(tgInfo?.messageId);
 
             const unified: UnifiedAttendee[] = [];
+            const seenNames = new Set<string>();
+
             for (const r of rsvps) {
+              const linkedByUid = Object.values(tgPlayerLinks).find(
+                (link) => link.siteUid && link.siteUid === r.userId
+              );
+              const displayName = linkedByUid?.nickname || r.displayName;
+              const role: LobbyRole = linkedByUid?.role || r.role || 'flex';
+              seenNames.add(displayName.toLowerCase());
               unified.push({
                 key: `site_${r.userId}`,
-                displayName: r.displayName,
-                role: r.role,
+                displayName,
+                role,
                 response: r.response,
                 source: 'site',
+                playerId: linkedByUid?.playerId,
+                isLinked: Boolean(linkedByUid),
               });
             }
+
             for (const tr of tgInfo?.reactions || []) {
-              if (siteNames.has(tr.displayName.toLowerCase())) continue;
+              const linked = tgPlayerLinks[tr.id];
+              const displayName = linked?.nickname || tr.displayName;
+              const role: LobbyRole = linked?.role || tr.role || 'flex';
+              if (seenNames.has(displayName.toLowerCase())) continue;
+              seenNames.add(displayName.toLowerCase());
               unified.push({
                 key: tr.id,
-                displayName: tr.displayName,
-                role: tr.role || 'flex',
+                displayName,
+                role,
                 response: tr.response,
                 source: 'tg',
-                playerId: tr.playerId,
+                playerId: linked?.playerId || tr.playerId,
                 tgUserKey: tr.id,
                 tgName: tr.tgName || tr.displayName,
-                tgSource: tr.source,
-                emoji: tr.emoji,
+                isLinked: Boolean(linked),
               });
             }
 
-            const inCount = unified.filter((u) => u.response === 'in').length;
-            const maybeCount = unified.filter((u) => u.response === 'maybe').length;
+            const inEntries = unified.filter((u) => u.response === 'in');
+            const maybeEntries = unified.filter((u) => u.response === 'maybe');
             const outEntries = unified.filter((u) => u.response === 'out');
-            const flexEntries = unified.filter(
-              (u) => u.role === 'flex' && u.response !== 'out'
-            );
 
             const myRsvp = user ? rsvps.find((r) => r.userId === user.uid) : undefined;
-            const currentRole: LobbyRole =
-              roleDrafts[lobby.id] || myRsvp?.role || defaultUserRole;
-            const countdown =
-              lobby.status === 'scheduled' || lobby.status === 'ready'
-                ? formatShortCountdown(lobby.scheduledAt, now)
-                : null;
+            const myTgReaction = myTelegramLink
+              ? tgInfo?.reactions.find((tr) => tr.id === myTelegramLink.tgUserKey)
+              : undefined;
+            const myResponse: LobbyRsvpResponse | undefined =
+              myRsvp?.response || myTgReaction?.response;
+
+            const isClosed = lobby.status === 'cancelled' || lobby.status === 'finished';
+            const countdown = !isClosed ? formatShortCountdown(lobby.scheduledAt, now) : null;
             const isReminding = busyId === `remind_${lobby.id}`;
             const isRsvping = busyId === `rsvp_${lobby.id}`;
-            const isClosed = lobby.status === 'cancelled' || lobby.status === 'finished';
+
+            const statusGroups: {
+              id: LobbyRsvpResponse;
+              dot: string;
+              label: string;
+              entries: UnifiedAttendee[];
+              chipClass: string;
+            }[] = [
+              {
+                id: 'in',
+                dot: '🟢',
+                label: 'Буду',
+                entries: inEntries,
+                chipClass: 'bg-[#16A34A]/16 text-[#86EFAC]',
+              },
+              {
+                id: 'maybe',
+                dot: '🟠',
+                label: 'Возможно',
+                entries: maybeEntries,
+                chipClass: 'bg-amber-500/16 text-amber-200',
+              },
+              {
+                id: 'out',
+                dot: '🔴',
+                label: 'Нет',
+                entries: outEntries,
+                chipClass: 'bg-red-500/14 text-red-200',
+              },
+            ];
 
             return (
               <article
@@ -685,43 +632,28 @@ export function LobbyView({
                 }`}
               >
                 <div className="space-y-3">
-                  {/* Top chips + admin actions */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold ${getStatusStyle(
-                          lobby.status
-                        )}`}
-                      >
-                        {LOBBY_STATUS_LABELS[lobby.status]}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-mono bg-white/8 text-[#E6EAEF]">
-                        {lobby.format}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${getSideStyle(
-                          lobby.side
-                        )}`}
-                      >
-                        {LOBBY_SIDE_LABELS[lobby.side]}
-                      </span>
+                  {/* Title + admin actions */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0">
+                      <h2 className="font-display text-lg sm:text-xl font-bold text-white leading-snug break-words">
+                        {lobby.title}
+                      </h2>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#C4CCD4]">
+                        <span className="inline-flex items-center gap-1.5 tabular-nums">
+                          <Calendar className="w-3.5 h-3.5 text-[#22C55E]" />
+                          {formatLobbyDate(lobby.scheduledAt)}
+                        </span>
+                        {countdown && (
+                          <span className="inline-flex items-center gap-1 text-[#4ADE80] font-mono">
+                            <Clock className="w-3.5 h-3.5" />
+                            {countdown}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {isAdmin && (
                       <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          onClick={() => handleManualReminder(lobby)}
-                          disabled={isReminding}
-                          title="Отправить в Telegram с кнопками ролей"
-                          aria-label="Отправить в Telegram с кнопками ролей"
-                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-sky-300 bg-sky-500/12 hover:bg-sky-500/22 transition-colors disabled:opacity-50"
-                        >
-                          {isReminding ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Send className="w-3.5 h-3.5" />
-                          )}
-                        </button>
                         <button
                           onClick={() => openEditModal(lobby)}
                           title="Изменить"
@@ -745,304 +677,155 @@ export function LobbyView({
                     )}
                   </div>
 
-                  {/* Title & Opponent */}
-                  <div className="space-y-1">
-                    <h2 className="font-display text-lg sm:text-xl font-bold text-white leading-snug break-words">
-                      {lobby.title}
-                    </h2>
-                    {lobby.opponent && (
-                      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#C4CCD4]">
-                        <Swords className="w-3.5 h-3.5 text-[#22C55E]" />
-                        <span>vs {lobby.opponent}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Date / Countdown / Place */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#C4CCD4]">
-                    <span className="inline-flex items-center gap-1.5 tabular-nums">
-                      <Calendar className="w-3.5 h-3.5 text-[#22C55E]" />
-                      {formatLobbyDate(lobby.scheduledAt)}
-                    </span>
-                    {countdown && (
-                      <span className="inline-flex items-center gap-1 text-[#4ADE80] font-mono">
-                        <Clock className="w-3.5 h-3.5" />
-                        {countdown}
-                      </span>
-                    )}
-                    {lobby.place && (
-                      <span className="inline-flex items-center gap-1.5 text-[#9AA5B1]">
-                        <MapPin className="w-3.5 h-3.5 text-[#22C55E]" />
-                        {lobby.place}
-                      </span>
-                    )}
-                  </div>
-
-                  {lobby.notes && (
-                    <p className="text-xs text-[#9AA5B1] leading-relaxed bg-[#0B0E11]/70 rounded-xl px-3 py-2 break-words">
-                      {lobby.notes}
-                    </p>
-                  )}
-
-                  {/* Unlinked old lobby prompt for admin */}
-                  {isAdmin && tgConfigured && !hasTrackedMessage && !isClosed && (
+                  {/* Send to Telegram button for admin */}
+                  {isAdmin && !isClosed && (
                     <button
                       type="button"
                       disabled={isReminding}
-                      onClick={() => handleManualReminder(lobby)}
-                      className="w-full py-2 px-3 rounded-xl bg-sky-500/12 hover:bg-sky-500/20 text-sky-200 text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      onClick={() => handleSendToTelegram(lobby)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-sky-500/14 hover:bg-sky-500/24 text-sky-200 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                     >
                       {isReminding ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
                         <Send className="w-3.5 h-3.5" />
                       )}
-                      Отправить в Telegram с кнопками ролей
+                      {hasTrackedMessage ? 'Повторно отправить в Telegram' : 'Отправить в Telegram'}
                     </button>
                   )}
 
-                  {/* 6-slot Role Roster Grid */}
+                  {/* Synced responses grouped by status */}
                   <div className="space-y-2 pt-1">
                     <div className="flex items-center justify-between text-[11px] text-[#83909E]">
                       <span className="inline-flex items-center gap-1.5">
                         <Users className="w-3.5 h-3.5 text-[#22C55E]" />
-                        Состав по ролям
+                        Ответы игроков
                       </span>
                       <span className="font-mono tabular-nums">
-                        <span className="text-[#4ADE80]">{inCount}</span>/5
-                        {maybeCount > 0 && (
-                          <span className="text-amber-300 ml-2">? {maybeCount}</span>
-                        )}
-                        {outEntries.length > 0 && (
-                          <span className="text-[#6B7685] ml-2">− {outEntries.length}</span>
-                        )}
+                        🟢 {inEntries.length} · 🟠 {maybeEntries.length} · 🔴 {outEntries.length}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      {SLOT_ROLES.map((slot) => {
-                        const slotEntries = unified.filter(
-                          (u) => u.role === slot && u.response !== 'out'
-                        );
-                        const primary = slotEntries[0];
-                        const linkedPlayer = primary
-                          ? findPlayerForEntry(primary)
-                          : undefined;
-
-                        if (!primary) {
-                          return (
-                            <div
-                              key={slot}
-                              className="bg-[#0B0E11]/70 rounded-xl px-2.5 py-2 flex items-center gap-2 min-w-0"
-                            >
-                              <LobbyRoleIcon
-                                role={slot}
-                                className="w-3.5 h-3.5 text-[#4B5563] shrink-0"
-                              />
-                              <span className="text-[10px] font-mono text-[#6B7685] shrink-0">
-                                {getRoleShortLabel(slot)}
-                              </span>
-                              <span className="text-xs text-[#3F4854] ml-auto">—</span>
-                            </div>
-                          );
-                        }
-
-                        const extraCount = slotEntries.length - 1;
-                        return (
-                          <div
-                            key={slot}
-                            className={`rounded-xl px-2 py-1.5 flex items-center gap-2 min-w-0 ${
-                              primary.response === 'in'
-                                ? 'bg-[#16A34A]/16'
-                                : 'bg-amber-500/14'
-                            }`}
-                          >
-                            {linkedPlayer ? (
-                              <PlayerAvatar
-                                playerId={linkedPlayer.id}
-                                nickname={linkedPlayer.nickname}
-                                isCaptain={linkedPlayer.isCaptain}
-                                className="w-6 h-6 rounded-md shrink-0"
-                                crownClassName="w-2.5 h-2.5 p-[1px]"
-                              />
-                            ) : (
-                              <div className="w-6 h-6 rounded-md bg-white/8 inline-flex items-center justify-center shrink-0">
-                                <LobbyRoleIcon
-                                  role={slot}
-                                  className="w-3.5 h-3.5 text-[#22C55E]"
-                                />
-                              </div>
-                            )}
-
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1 min-w-0">
-                                <span
-                                  className={`text-[11px] font-semibold truncate ${
-                                    primary.response === 'in'
-                                      ? 'text-[#E6EAEF]'
-                                      : 'text-amber-200'
-                                  }`}
-                                >
-                                  {primary.displayName}
-                                  {extraCount > 0 ? ` +${extraCount}` : ''}
-                                </span>
-                                {primary.source === 'tg' && (
-                                  <Send className="w-2.5 h-2.5 text-sky-300 shrink-0" />
-                                )}
-                              </div>
-                              <div className="text-[9px] font-mono text-[#7A8694] leading-none mt-0.5 flex items-center gap-1">
-                                <span>{getRoleShortLabel(slot)}</span>
-                                <span>{primary.response === 'in' ? '✓' : '?'}</span>
-                              </div>
-                            </div>
-
-                            {isAdmin && primary.source === 'tg' && primary.tgUserKey && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setLinkingTarget({
-                                    tgUserKey: primary.tgUserKey!,
-                                    tgName: primary.tgName || primary.displayName,
-                                    currentPlayerId: primary.playerId,
-                                  })
-                                }
-                                title="Привязать аккаунт Telegram к игроку"
-                                aria-label="Привязать аккаунт Telegram к игроку"
-                                className="w-5 h-5 inline-flex items-center justify-center rounded-md text-[#83909E] hover:text-white hover:bg-white/10 shrink-0"
-                              >
-                                <Link2 className="w-3 h-3" />
-                              </button>
-                            )}
+                    <div className="space-y-2">
+                      {statusGroups.map((group) => (
+                        <div key={group.id} className="bg-[#0B0E11]/70 rounded-xl px-3 py-2 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-medium text-[#C4CCD4]">
+                            <span>
+                              {group.dot} {group.label}
+                            </span>
+                            <span className="font-mono text-[#7A8694] tabular-nums">
+                              {group.entries.length}
+                            </span>
                           </div>
-                        );
-                      })}
+                          {group.entries.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {group.entries.map((entry) => {
+                                const linkedPlayer = findPlayerForEntry(entry);
+                                return (
+                                  <span
+                                    key={entry.key}
+                                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-medium ${group.chipClass}`}
+                                  >
+                                    {linkedPlayer ? (
+                                      <PlayerAvatar
+                                        playerId={linkedPlayer.id}
+                                        nickname={linkedPlayer.nickname}
+                                        isCaptain={linkedPlayer.isCaptain}
+                                        className="w-4 h-4 rounded-sm shrink-0"
+                                        crownClassName="w-2 h-2 p-[1px]"
+                                      />
+                                    ) : (
+                                      <LobbyRoleIcon
+                                        role={entry.role}
+                                        className="w-3 h-3 shrink-0 opacity-80"
+                                      />
+                                    )}
+                                    <span>
+                                      {entry.role !== 'flex'
+                                        ? `${getRoleShortLabel(entry.role)} | ${entry.displayName}`
+                                        : entry.displayName}
+                                    </span>
+                                    {entry.source === 'tg' && (
+                                      <Send className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                                    )}
+                                    {isAdmin &&
+                                      entry.source === 'tg' &&
+                                      entry.tgUserKey &&
+                                      !entry.isLinked && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setLinkingTarget({
+                                              tgUserKey: entry.tgUserKey!,
+                                              tgName: entry.tgName || entry.displayName,
+                                              currentPlayerId: entry.playerId,
+                                            })
+                                          }
+                                          title="Привязать аккаунт Telegram к игроку"
+                                          aria-label="Привязать аккаунт Telegram к игроку"
+                                          className="ml-0.5 inline-flex items-center justify-center text-sky-200 hover:text-white"
+                                        >
+                                          <Link2 className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-[#4B5563]">—</div>
+                          )}
+                        </div>
+                      ))}
                     </div>
-
-                    {/* Flex / Unlinked TG entries */}
-                    {flexEntries.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        <span className="text-[10px] font-mono text-[#6B7685]">Без роли:</span>
-                        {flexEntries.map((entry) => (
-                          <span
-                            key={entry.key}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium ${getRsvpChipStyle(
-                              entry.response
-                            )}`}
-                          >
-                            {entry.emoji && <span className="leading-none">{entry.emoji}</span>}
-                            <span>{entry.displayName}</span>
-                            {entry.source === 'tg' && (
-                              <Send className="w-2.5 h-2.5 opacity-60 shrink-0" />
-                            )}
-                            {isAdmin && entry.source === 'tg' && entry.tgUserKey && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setLinkingTarget({
-                                    tgUserKey: entry.tgUserKey!,
-                                    tgName: entry.tgName || entry.displayName,
-                                    currentPlayerId: entry.playerId,
-                                  })
-                                }
-                                title="Привязать к игроку состава"
-                                aria-label="Привязать к игроку состава"
-                                className="ml-0.5 inline-flex items-center justify-center text-sky-200 hover:text-white"
-                              >
-                                <Link2 className="w-3 h-3" />
-                              </button>
-                            )}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Declined list */}
-                    {outEntries.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        <span className="text-[10px] font-mono text-[#6B7685]">Не смогут:</span>
-                        {outEntries.map((entry) => (
-                          <span
-                            key={entry.key}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-white/6 text-[#83909E] line-through decoration-[#83909E]/60"
-                          >
-                            {entry.displayName}
-                          </span>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 </div>
 
-                {/* 1-tap RSVP Bar */}
+                {/* 3-button RSVP Bar */}
                 {!isClosed && (
-                  <div className="pt-2 border-t border-white/5 space-y-2">
+                  <div className="pt-2 border-t border-white/5">
                     {user ? (
-                      <>
-                        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-                          {ROLE_OPTIONS.map((roleKey) => {
-                            const active = currentRole === roleKey;
-                            return (
-                              <button
-                                key={roleKey}
-                                type="button"
-                                onClick={() =>
-                                  setRoleDrafts((prev) => ({ ...prev, [lobby.id]: roleKey }))
-                                }
-                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono shrink-0 transition-colors ${
-                                  active
-                                    ? 'bg-[#16A34A]/22 text-[#4ADE80]'
-                                    : 'bg-[#0B0E11] text-[#83909E] hover:text-white'
-                                }`}
-                              >
-                                <LobbyRoleIcon role={roleKey} className="w-3 h-3" />
-                                {getRoleShortLabel(roleKey)}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <button
-                            type="button"
-                            disabled={isRsvping}
-                            onClick={() => handleRsvp(lobby, 'in')}
-                            className={`py-2 px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-                              myRsvp?.response === 'in'
-                                ? 'bg-[#16A34A] text-white'
-                                : 'bg-[#0B0E11] text-[#C4CCD4] hover:bg-[#16A34A]/25 hover:text-white'
-                            }`}
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            Буду
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isRsvping}
-                            onClick={() => handleRsvp(lobby, 'maybe')}
-                            className={`py-2 px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-                              myRsvp?.response === 'maybe'
-                                ? 'bg-amber-500/80 text-[#0B0E11]'
-                                : 'bg-[#0B0E11] text-[#C4CCD4] hover:bg-amber-500/20 hover:text-amber-200'
-                            }`}
-                          >
-                            <HelpCircle className="w-3.5 h-3.5" />
-                            Под ?
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isRsvping}
-                            onClick={() => handleRsvp(lobby, 'out')}
-                            className={`py-2 px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-                              myRsvp?.response === 'out'
-                                ? 'bg-white/15 text-white'
-                                : 'bg-[#0B0E11] text-[#83909E] hover:bg-white/10 hover:text-white'
-                            }`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            Нет
-                          </button>
-                        </div>
-                      </>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isRsvping}
+                          onClick={() => handleRsvp(lobby, 'in')}
+                          className={`py-2.5 px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
+                            myResponse === 'in'
+                              ? 'bg-[#16A34A] text-white'
+                              : 'bg-[#0B0E11] text-[#C4CCD4] hover:bg-[#16A34A]/25 hover:text-white'
+                          }`}
+                        >
+                          <span>🟢</span>
+                          <span>Буду</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRsvping}
+                          onClick={() => handleRsvp(lobby, 'maybe')}
+                          className={`py-2.5 px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
+                            myResponse === 'maybe'
+                              ? 'bg-amber-500/80 text-[#0B0E11]'
+                              : 'bg-[#0B0E11] text-[#C4CCD4] hover:bg-amber-500/20 hover:text-amber-200'
+                          }`}
+                        >
+                          <span>🟠</span>
+                          <span>Возможно</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRsvping}
+                          onClick={() => handleRsvp(lobby, 'out')}
+                          className={`py-2.5 px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
+                            myResponse === 'out'
+                              ? 'bg-red-600/85 text-white'
+                              : 'bg-[#0B0E11] text-[#C4CCD4] hover:bg-red-500/20 hover:text-red-200'
+                          }`}
+                        >
+                          <span>🔴</span>
+                          <span>Нет</span>
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"
@@ -1061,12 +844,12 @@ export function LobbyView({
         </div>
       )}
 
-      {/* Admin Create/Edit Modal */}
+      {/* Admin Create/Edit Modal — ONLY Title, Date & Time (МСК), Send to Telegram */}
       {isAdmin && editingLobby && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/75 backdrop-blur-[2px]">
           <form
             onSubmit={handleModalSubmit}
-            className="w-full max-w-md bg-[#12161B] rounded-t-2xl sm:rounded-2xl p-5 space-y-3.5 max-h-[92vh] overflow-y-auto"
+            className="w-full max-w-md bg-[#12161B] rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between pb-1">
               <div className="inline-flex items-center gap-2">
@@ -1085,121 +868,33 @@ export function LobbyView({
               </button>
             </div>
 
-            <input
-              required
-              maxLength={100}
-              placeholder="Название (напр. Скрим против Nova)"
-              value={editingLobby.title}
-              onChange={(e) => setEditingLobby({ ...editingLobby, title: e.target.value })}
-              className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-            />
-
-            <input
-              maxLength={80}
-              placeholder="Соперник (необязательно)"
-              value={editingLobby.opponent || ''}
-              onChange={(e) => setEditingLobby({ ...editingLobby, opponent: e.target.value })}
-              className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-            />
-
-            {/* Format */}
-            <div className="grid grid-cols-4 gap-1.5">
-              {FORMAT_OPTIONS.map((fmt) => {
-                const active = editingLobby.format === fmt;
-                return (
-                  <button
-                    key={fmt}
-                    type="button"
-                    onClick={() => setEditingLobby({ ...editingLobby, format: fmt })}
-                    className={`py-2 rounded-lg text-xs font-mono font-semibold transition-colors ${
-                      active
-                        ? 'bg-[#16A34A]/24 text-[#4ADE80]'
-                        : 'bg-[#0B0E11] text-[#9AA5B1] hover:text-white'
-                    }`}
-                  >
-                    {fmt}
-                  </button>
-                );
-              })}
+            <div className="space-y-1">
+              <label className="block text-[11px] text-[#9AA5B1]">Название</label>
+              <input
+                required
+                maxLength={100}
+                placeholder="Название игры"
+                value={editingLobby.title}
+                onChange={(e) => setEditingLobby({ ...editingLobby, title: e.target.value })}
+                className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+              />
             </div>
 
-            {/* Side */}
-            <div className="grid grid-cols-3 gap-1.5">
-              {SIDE_OPTIONS.map((side) => {
-                const active = editingLobby.side === side;
-                return (
-                  <button
-                    key={side}
-                    type="button"
-                    onClick={() => setEditingLobby({ ...editingLobby, side })}
-                    className={`py-2 rounded-lg text-xs font-medium transition-colors ${
-                      active
-                        ? side === 'blue'
-                          ? 'bg-sky-500/24 text-sky-300'
-                          : side === 'red'
-                          ? 'bg-rose-500/24 text-rose-300'
-                          : 'bg-[#16A34A]/24 text-[#4ADE80]'
-                        : 'bg-[#0B0E11] text-[#9AA5B1] hover:text-white'
-                    }`}
-                  >
-                    {LOBBY_SIDE_LABELS[side]}
-                  </button>
-                );
-              })}
+            <div className="space-y-1">
+              <label className="block text-[11px] text-[#9AA5B1]">Дата и время (МСК)</label>
+              <input
+                type="datetime-local"
+                required
+                value={toMskDatetimeInput(editingLobby.scheduledAt)}
+                onChange={(e) => {
+                  const iso = fromMskDatetimeInput(e.target.value);
+                  if (iso) {
+                    setEditingLobby({ ...editingLobby, scheduledAt: iso });
+                  }
+                }}
+                className="w-full px-3 py-2.5 text-xs bg-[#0B0E11] rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+              />
             </div>
-
-            {/* Status when editing */}
-            {!isNewModal && (
-              <div className="grid grid-cols-2 gap-1.5">
-                {STATUS_OPTIONS.map((status) => {
-                  const active = editingLobby.status === status;
-                  return (
-                    <button
-                      key={status}
-                      type="button"
-                      onClick={() => setEditingLobby({ ...editingLobby, status })}
-                      className={`py-2 rounded-lg text-xs font-medium transition-colors ${
-                        active
-                          ? getStatusStyle(status)
-                          : 'bg-[#0B0E11] text-[#9AA5B1] hover:text-white'
-                      }`}
-                    >
-                      {LOBBY_STATUS_LABELS[status]}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <input
-              type="datetime-local"
-              required
-              value={toLocalDatetimeInput(editingLobby.scheduledAt)}
-              onChange={(e) => {
-                const parsed = new Date(e.target.value);
-                if (!Number.isNaN(parsed.getTime())) {
-                  setEditingLobby({ ...editingLobby, scheduledAt: parsed.toISOString() });
-                }
-              }}
-              className="w-full px-3 py-2.5 text-xs bg-[#0B0E11] rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-            />
-
-            <input
-              maxLength={80}
-              placeholder="Место / сервер (напр. Discord / EU)"
-              value={editingLobby.place || ''}
-              onChange={(e) => setEditingLobby({ ...editingLobby, place: e.target.value })}
-              className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-            />
-
-            <textarea
-              maxLength={300}
-              rows={2}
-              placeholder="Заметка (пароль лобби, план драфта и т.д.)"
-              value={editingLobby.notes || ''}
-              onChange={(e) => setEditingLobby({ ...editingLobby, notes: e.target.value })}
-              className="w-full px-3 py-2 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E] resize-none"
-            />
 
             <label className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg bg-[#0B0E11] cursor-pointer select-none">
               <input
@@ -1209,9 +904,7 @@ export function LobbyView({
                 className="w-4 h-4 accent-[#16A34A] rounded"
               />
               <Send className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span className="text-xs text-[#E6EAEF]">
-                Отправить в Telegram с кнопками ролей
-              </span>
+              <span className="text-xs text-[#E6EAEF]">Отправить в Telegram</span>
             </label>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -1246,7 +939,8 @@ export function LobbyView({
                   Кто это в составе?
                 </h3>
                 <p className="text-xs text-[#9AA5B1]">
-                  Аккаунт Telegram: <span className="text-white font-medium">{linkingTarget.tgName}</span>. Бот запомнит выбор для всех будущих реакций.
+                  Аккаунт Telegram:{' '}
+                  <span className="text-white font-medium">{linkingTarget.tgName}</span>.
                 </p>
               </div>
               <button
@@ -1324,11 +1018,9 @@ export function LobbyView({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-[2px]">
           <div className="w-full max-w-sm bg-[#12161B] rounded-2xl p-5 space-y-4">
             <div className="space-y-1">
-              <h3 className="font-display text-lg font-semibold text-white">
-                Удалить игру?
-              </h3>
+              <h3 className="font-display text-lg font-semibold text-white">Удалить игру?</h3>
               <p className="text-xs text-[#9AA5B1]">
-                «{deletingLobby.title}» будет удалено из расписания.
+                «{deletingLobby.title}» будет удалено из списка игр.
               </p>
             </div>
 

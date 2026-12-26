@@ -60,15 +60,15 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 const RSVP_LABELS: Record<string, string> = {
-  in: '✅ Буду',
-  maybe: '❓ Под ?',
-  out: '❌ Нет',
+  in: '🟢 Буду',
+  maybe: '🟠 Возможно',
+  out: '🔴 Нет',
 };
 
 const RSVP_EMOJI: Record<RsvpValue, string> = {
-  in: '✅',
-  maybe: '❓',
-  out: '❌',
+  in: '🟢',
+  maybe: '🟠',
+  out: '🔴',
 };
 
 interface KnownPlayer {
@@ -175,6 +175,7 @@ const IN_EMOJIS = new Set([
   '🥳',
   '🙏',
   '😎',
+  '🟢',
 ]);
 
 const MAYBE_EMOJIS = new Set([
@@ -191,6 +192,7 @@ const MAYBE_EMOJIS = new Set([
   '⏰',
   '🧐',
   '😴',
+  '🟠',
 ]);
 
 const OUT_EMOJIS = new Set([
@@ -203,6 +205,7 @@ const OUT_EMOJIS = new Set([
   '😡',
   '🤬',
   '🚫',
+  '🔴',
   '🤮',
   '💔',
   '😔',
@@ -341,9 +344,10 @@ const MAX_TG_SESSIONS = 100;
 const MAX_TEAM_DRAFTS = 50;
 const MAX_MATCHES = 200;
 const VALID_EVENT_CATEGORIES = new Set<EventCategory>([
-  'match',
-  'scrim',
+  'rank',
   'tournament',
+  'scrim',
+  'match',
   'training',
   'meeting',
   'other',
@@ -535,14 +539,15 @@ function sanitizeEventInfo(raw: unknown): EventInfo | null {
   const category =
     typeof e.category === 'string' && VALID_EVENT_CATEGORIES.has(e.category as EventCategory)
       ? (e.category as EventCategory)
-      : 'match';
-  const place = cleanText(e.place, 120);
+      : 'scrim';
+  const opponent =
+    category === 'scrim' || category === 'tournament' ? cleanText(e.opponent, 80) : '';
   const details = cleanText(e.details, 400);
   return {
     title,
     category,
     scheduledAt: d.toISOString(),
-    ...(place ? { place } : {}),
+    ...(opponent ? { opponent } : {}),
     ...(details ? { details } : {}),
     updatedAt: typeof e.updatedAt === 'string' ? e.updatedAt : new Date().toISOString(),
   };
@@ -1194,14 +1199,17 @@ function formatMskDateAndTime(iso: string): { dateStr: string; timeStr: string }
 async function sendScheduleNotificationsToSubscribers(
   token: string,
   title: string,
-  scheduledAt: string
+  scheduledAt: string,
+  opponent?: string
 ): Promise<number> {
   const { dateStr, timeStr } = formatMskDateAndTime(scheduledAt);
-  const text = [
-    `🏆 Событие: ${title}`,
-    `📅 Дата: ${dateStr}`,
-    `⏰ Время(пометка: МСК): ${timeStr || '—'}`,
-  ].join('\n');
+  const lines = [`🏆 Событие: ${title}`];
+  if (opponent && opponent.trim()) {
+    lines.push(`⚔️ Соперник: ${opponent.trim()}`);
+  }
+  lines.push(`📅 Дата: ${dateStr}`);
+  lines.push(`⏰ Время МСК: ${timeStr || '—'}`);
+  const text = lines.join('\n');
 
   const targets = Object.entries(syncStore.notifSubscribers).filter(
     ([, sub]) => sub.enabled && sub.chatId !== undefined && sub.chatId !== ''
@@ -1496,124 +1504,94 @@ function getTelegramCredentials() {
 }
 
 function buildLobbyReplyMarkup(lobbyId: string) {
-  const rows: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [
-    [
-      { text: '✅ Буду', callback_data: `l:in:${lobbyId}` },
-      { text: '❓ Под ?', callback_data: `l:maybe:${lobbyId}` },
-      { text: '❌ Нет', callback_data: `l:out:${lobbyId}` },
+  return {
+    inline_keyboard: [
+      [
+        { text: '🟢 Буду', callback_data: `l:in:${lobbyId}` },
+        { text: '🟠 Возможно', callback_data: `l:maybe:${lobbyId}` },
+        { text: '🔴 Нет', callback_data: `l:out:${lobbyId}` },
+      ],
     ],
-    [
-      { text: 'TOP', callback_data: `r:top:${lobbyId}` },
-      { text: 'JGL', callback_data: `r:jungle:${lobbyId}` },
-      { text: 'MID', callback_data: `r:mid:${lobbyId}` },
-    ],
-    [
-      { text: 'ADC', callback_data: `r:adc:${lobbyId}` },
-      { text: 'SUP', callback_data: `r:sup:${lobbyId}` },
-      { text: 'SUB', callback_data: `r:sub:${lobbyId}` },
-    ],
-  ];
-
-  if (cachedBotUsername) {
-    rows.push([
-      {
-        text: '🔐 Авторизоваться / выбрать свой профиль',
-        url: `https://t.me/${cachedBotUsername}?start=auth`,
-      },
-    ]);
-  }
-
-  return { inline_keyboard: rows };
+  };
 }
 
 function buildBaseLobbyHtml(body: Record<string, unknown>, action: string): string | null {
   const title = cleanText(body.title, 100);
   if (!title) return null;
 
-  const opponent = cleanText(body.opponent, 80);
-  const format =
-    typeof body.format === 'string' && VALID_FORMATS.has(body.format) ? body.format : 'BO3';
-  const side = typeof body.side === 'string' && VALID_SIDES.has(body.side) ? body.side : 'any';
   const scheduledAt = cleanText(body.scheduledAt, 40);
-  const place = cleanText(body.place, 80);
-  const notes = cleanText(body.notes, 300);
 
   const headerMap: Record<string, string> = {
-    created: '🟢 <b>Iron Mantis · Новое лобби матча</b>',
-    updated: '🟡 <b>Iron Mantis · Обновление лобби</b>',
-    reminder: '🔔 <b>Iron Mantis · Напоминание о матче</b>',
-    cancelled: '🔴 <b>Iron Mantis · Матч отменён</b>',
+    created: '🟢 <b>Iron Mantis · Новая игра</b>',
+    updated: '🟡 <b>Iron Mantis · Обновление игры</b>',
+    reminder: '🔔 <b>Iron Mantis · Напоминание об игре</b>',
+    cancelled: '🔴 <b>Iron Mantis · Игра отменена</b>',
   };
 
   const lines: string[] = [headerMap[action] || headerMap.created];
-  lines.push(`<b>${escapeHtml(title)}</b>`);
-  if (opponent) lines.push(`Соперник: ${escapeHtml(opponent)}`);
-  lines.push(`Формат: ${format} · ${SIDE_LABELS[side]}`);
-  if (scheduledAt) lines.push(`Когда: ${escapeHtml(formatDateRu(scheduledAt))}`);
-  if (place) lines.push(`Место / код: ${escapeHtml(place)}`);
-  if (notes) lines.push(`\n${escapeHtml(notes)}`);
+  lines.push(`🏆 <b>${escapeHtml(title)}</b>`);
+  if (scheduledAt) {
+    const { dateStr, timeStr } = formatMskDateAndTime(scheduledAt);
+    lines.push(`📅 Дата: ${escapeHtml(dateStr)}`);
+    if (timeStr) {
+      lines.push(`⏰ Время МСК: ${escapeHtml(timeStr)}`);
+    }
+  }
 
   return lines.join('\n');
 }
 
 function renderLobbyWithAttendance(lobby: TrackedLobby): string {
-  const merged: { name: string; role: RoleValue; response: RsvpValue; emoji: string }[] = [];
-  const seenNames = new Set<string>();
+  const merged: { label: string; response: RsvpValue; rawName: string }[] = [];
+  const seenKeys = new Set<string>();
 
   for (const r of Object.values(lobby.siteRsvps)) {
-    merged.push({
-      name: r.displayName,
-      role: r.role,
-      response: r.response,
-      emoji: RSVP_EMOJI[r.response],
-    });
-    seenNames.add(r.displayName.toLowerCase());
+    const linkedByUid = Object.values(syncStore.playerLinks).find(
+      (link) => link.siteUid && link.siteUid === r.uid
+    );
+    const label = linkedByUid
+      ? `${ROLE_LABELS[linkedByUid.role] || 'FLEX'} | ${linkedByUid.nickname}`
+      : r.role && r.role !== 'flex'
+      ? `${ROLE_LABELS[r.role]} | ${r.displayName}`
+      : r.displayName;
+    const rawName = (linkedByUid?.nickname || r.displayName).toLowerCase();
+    seenKeys.add(rawName);
+    merged.push({ label, response: r.response, rawName });
   }
 
-  for (const r of Object.values(lobby.reactions)) {
-    if (seenNames.has(r.displayName.toLowerCase())) continue;
-    merged.push({
-      name: r.displayName,
-      role: r.role,
-      response: r.response,
-      emoji: r.emoji || RSVP_EMOJI[r.response],
-    });
+  for (const [userKey, r] of Object.entries(lobby.reactions)) {
+    const linked = syncStore.playerLinks[userKey];
+    const displayNick = linked?.nickname || r.displayName;
+    const displayRole = linked?.role || r.role;
+    const rawName = displayNick.toLowerCase();
+    if (seenKeys.has(rawName)) continue;
+    seenKeys.add(rawName);
+    const label =
+      linked || (displayRole && displayRole !== 'flex')
+        ? `${ROLE_LABELS[displayRole] || 'FLEX'} | ${displayNick}`
+        : displayNick;
+    merged.push({ label, response: r.response, rawName });
   }
 
-  const inCount = merged.filter((e) => e.response === 'in').length;
+  const inList = merged.filter((e) => e.response === 'in');
+  const maybeList = merged.filter((e) => e.response === 'maybe');
+  const outList = merged.filter((e) => e.response === 'out');
+
   const lines: string[] = [lobby.baseHtml];
 
   if (lobby.status === 'active') {
     lines.push('');
-    lines.push(`👥 <b>Состав по ролям (${inCount}/5):</b>`);
-    for (const slot of ROLE_ORDER) {
-      const slotEntries = merged.filter((e) => e.role === slot && e.response !== 'out');
-      if (slotEntries.length > 0) {
-        lines.push(
-          `<b>${ROLE_LABELS[slot]}:</b> ` +
-            slotEntries.map((e) => `${e.emoji} ${escapeHtml(e.name)}`).join(', ')
-        );
-      } else {
-        lines.push(`<b>${ROLE_LABELS[slot]}:</b> —`);
-      }
-    }
-
-    const flexEntries = merged.filter((e) => e.role === 'flex' && e.response !== 'out');
-    if (flexEntries.length > 0) {
-      lines.push(
-        `<b>Без роли:</b> ` +
-          flexEntries.map((e) => `${e.emoji} ${escapeHtml(e.name)}`).join(', ')
-      );
-    }
-
-    const outEntries = merged.filter((e) => e.response === 'out');
-    if (outEntries.length > 0) {
-      lines.push(`<b>Не смогут:</b> ` + outEntries.map((e) => `❌ ${escapeHtml(e.name)}`).join(', '));
-    }
-
-    lines.push('');
     lines.push(
-      '<i>Один раз авторизуйтесь в боте — после этого любая реакция (👍/🤔/👎) автоматически отметит ваш профиль и роль.</i>'
+      `🟢 <b>Буду (${inList.length}):</b> ` +
+        (inList.length > 0 ? inList.map((e) => escapeHtml(e.label)).join(', ') : '—')
+    );
+    lines.push(
+      `🟠 <b>Возможно (${maybeList.length}):</b> ` +
+        (maybeList.length > 0 ? maybeList.map((e) => escapeHtml(e.label)).join(', ') : '—')
+    );
+    lines.push(
+      `🔴 <b>Нет (${outList.length}):</b> ` +
+        (outList.length > 0 ? outList.map((e) => escapeHtml(e.label)).join(', ') : '—')
     );
   }
 
@@ -2581,13 +2559,13 @@ async function handleTelegramUpdate(
 
       await telegramApiCall(token, 'answerCallbackQuery', {
         callback_query_id: cb.id,
-        text: `${savedLink.nickname} (${ROLE_LABELS[role]}) · ✅ Буду`,
+        text: `${savedLink.nickname} (${ROLE_LABELS[role]}) · 🟢 Буду`,
       });
       await updateTelegramLobbyMessage(token, teamChatId, lobby);
       return;
     }
 
-    // Status button (Буду / Под ? / Нет)
+    // Status button (🟢 Буду / 🟠 Возможно / 🔴 Нет)
     const response = statusMatch![1] as RsvpValue;
     if (existing && existing.source === 'button' && existing.response === response) {
       delete lobby.reactions[userKey];
@@ -2625,8 +2603,8 @@ async function handleTelegramUpdate(
     schedulePersist();
 
     const tip = identity.isAuthorized
-      ? `${identity.displayName} (${ROLE_LABELS[identity.role]}) · ${RSVP_LABELS[response]}`
-      : `${RSVP_LABELS[response]}! Нажмите «Авторизоваться», чтобы привязать профиль`;
+      ? `${ROLE_LABELS[identity.role]} | ${identity.displayName} · ${RSVP_LABELS[response]}`
+      : `${RSVP_LABELS[response]}! Привяжите аккаунт через /start в боте`;
 
     await telegramApiCall(token, 'answerCallbackQuery', {
       callback_query_id: cb.id,
@@ -3205,7 +3183,8 @@ async function createServer() {
       notifiedCount = await sendScheduleNotificationsToSubscribers(
         token,
         clean.title,
-        clean.scheduledAt
+        clean.scheduledAt,
+        clean.opponent
       );
     }
 

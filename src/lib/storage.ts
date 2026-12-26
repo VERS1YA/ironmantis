@@ -115,9 +115,10 @@ export const localStore = {
 };
 
 const VALID_EVENT_CATEGORIES: EventCategory[] = [
-  'match',
-  'scrim',
+  'rank',
   'tournament',
+  'scrim',
+  'match',
   'training',
   'meeting',
   'other',
@@ -131,13 +132,18 @@ export async function fetchSharedEvent(): Promise<EventInfo | null> {
     const snap = await getDocs(q);
     if (snap.empty) return null;
     const d = snap.docs[0].data();
-    const category = VALID_EVENT_CATEGORIES.includes(d.category as EventCategory)
-      ? (d.category as EventCategory)
-      : 'other';
+    const rawCat = d.category as EventCategory;
+    const category = VALID_EVENT_CATEGORIES.includes(rawCat) ? rawCat : 'scrim';
+    const opponent = d.opponent
+      ? String(d.opponent)
+      : (category === 'scrim' || category === 'tournament') && d.place
+      ? String(d.place)
+      : '';
     return {
       title: String(d.title || DEFAULT_EVENT.title),
       category,
       scheduledAt: String(d.scheduledAt || DEFAULT_EVENT.scheduledAt),
+      opponent,
       place: d.place ? String(d.place) : '',
       details: d.details ? String(d.details) : '',
       updatedAt: toIsoString(d.updatedAt),
@@ -151,15 +157,22 @@ export async function fetchSharedEvent(): Promise<EventInfo | null> {
 export async function saveSharedEventToCloud(uid: string, event: EventInfo): Promise<void> {
   const path = 'events/next';
   try {
-    const category = VALID_EVENT_CATEGORIES.includes(event.category)
-      ? event.category
-      : 'other';
+    // Firestore rules accept ['match', 'scrim', 'tournament', 'training', 'meeting', 'other']
+    // and fields ['ownerId', 'title', 'category', 'scheduledAt', 'place', 'details', 'isPublic', 'updatedAt'].
+    // Map 'rank' -> 'other' and store opponent in 'place' for backward-compatible cloud backup;
+    // full payload (rank + opponent) is stored in server Redis via /api/schedule.
+    const firestoreCategory =
+      event.category === 'tournament' || event.category === 'scrim' ? event.category : 'other';
+    const opponent =
+      event.category === 'scrim' || event.category === 'tournament'
+        ? (event.opponent || '').trim().slice(0, 80)
+        : '';
     await setDoc(doc(db, 'events', 'next'), {
       ownerId: uid,
       title: event.title.trim().slice(0, 100) || 'Событие',
-      category,
+      category: firestoreCategory,
       scheduledAt: event.scheduledAt.slice(0, 40),
-      place: (event.place || '').trim().slice(0, 80),
+      place: opponent,
       details: (event.details || '').trim().slice(0, 300),
       isPublic: true,
       updatedAt: serverTimestamp(),

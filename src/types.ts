@@ -34,21 +34,23 @@ export interface PlayerProfile {
   updatedAt?: string;
 }
 
-export type EventCategory = 'match' | 'scrim' | 'tournament' | 'training' | 'meeting' | 'other';
+export type EventCategory = 'rank' | 'tournament' | 'scrim' | 'match' | 'training' | 'meeting' | 'other';
 
 export interface EventInfo {
   title: string;
   category: EventCategory;
   scheduledAt: string; // ISO string
+  opponent?: string;
   place?: string;
   details?: string;
   updatedAt?: string;
 }
 
 export const EVENT_CATEGORY_LABELS: Record<EventCategory, string> = {
-  match: 'Матч',
-  scrim: 'Скрим',
+  rank: 'Ранг',
   tournament: 'Турнир',
+  scrim: 'Скрим',
+  match: 'Матч',
   training: 'Тренировка',
   meeting: 'Сбор',
   other: 'Событие',

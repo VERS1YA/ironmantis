@@ -6,7 +6,6 @@ import {
   Edit3,
   Lock,
   Map,
-  MapPin,
   Swords,
   Target,
   Trophy,
@@ -36,17 +35,26 @@ interface HomeViewProps {
   showGames?: boolean;
 }
 
-const CATEGORY_OPTIONS: { id: EventCategory; label: string; Icon: typeof Trophy }[] = [
-  { id: 'match', label: EVENT_CATEGORY_LABELS.match, Icon: Swords },
-  { id: 'scrim', label: EVENT_CATEGORY_LABELS.scrim, Icon: Crosshair },
+type EditableEventCategory = 'rank' | 'tournament' | 'scrim';
+
+const CATEGORY_OPTIONS: { id: EditableEventCategory; label: string; Icon: typeof Trophy }[] = [
+  { id: 'rank', label: EVENT_CATEGORY_LABELS.rank, Icon: Target },
   { id: 'tournament', label: EVENT_CATEGORY_LABELS.tournament, Icon: Trophy },
-  { id: 'training', label: EVENT_CATEGORY_LABELS.training, Icon: Target },
-  { id: 'meeting', label: EVENT_CATEGORY_LABELS.meeting, Icon: Users },
-  { id: 'other', label: EVENT_CATEGORY_LABELS.other, Icon: CalendarClock },
+  { id: 'scrim', label: EVENT_CATEGORY_LABELS.scrim, Icon: Crosshair },
 ];
 
+function normalizeEditableCategory(category: EventCategory): EditableEventCategory {
+  if (category === 'rank' || category === 'tournament' || category === 'scrim') {
+    return category;
+  }
+  if (category === 'match') return 'tournament';
+  if (category === 'training' || category === 'meeting') return 'scrim';
+  return 'rank';
+}
+
 function getCategoryMeta(category: EventCategory) {
-  return CATEGORY_OPTIONS.find((c) => c.id === category) || CATEGORY_OPTIONS[5];
+  const normalized = normalizeEditableCategory(category);
+  return CATEGORY_OPTIONS.find((c) => c.id === normalized) || CATEGORY_OPTIONS[1];
 }
 
 function formatCountdown(targetIso: string, now: number) {
@@ -65,11 +73,19 @@ function formatCountdown(targetIso: string, now: number) {
   };
 }
 
-function toLocalDatetimeInput(iso: string): string {
+const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+function toMskDatetimeInput(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const offset = d.getTimezoneOffset() * 60000;
-  return new Date(d.getTime() - offset).toISOString().slice(0, 16);
+  return new Date(d.getTime() + MSK_OFFSET_MS).toISOString().slice(0, 16);
+}
+
+function fromMskDatetimeInput(value: string): string | null {
+  if (!value) return null;
+  const parsed = new Date(`${value}:00+03:00`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
 }
 
 export function HomeView({
@@ -96,22 +112,32 @@ export function HomeView({
   }, []);
 
   useEffect(() => {
-    setForm(event);
+    setForm({
+      ...event,
+      category: normalizeEditableCategory(event.category),
+      opponent: event.opponent || '',
+    });
   }, [event]);
 
   const countdown = useMemo(() => formatCountdown(event.scheduledAt, now), [event.scheduledAt, now]);
-  const categoryMeta = getCategoryMeta(event.category);
+  const eventCategory = normalizeEditableCategory(event.category);
+  const categoryMeta = getCategoryMeta(eventCategory);
   const CategoryIcon = categoryMeta.Icon;
+  const showEventOpponent =
+    (eventCategory === 'scrim' || eventCategory === 'tournament') && Boolean(event.opponent?.trim());
 
   const formattedDate = useMemo(() => {
     const d = new Date(event.scheduledAt);
     if (Number.isNaN(d.getTime())) return '—';
-    return new Intl.DateTimeFormat('ru-RU', {
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(d);
+    return (
+      new Intl.DateTimeFormat('ru-RU', {
+        day: 'numeric',
+        month: 'long',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Europe/Moscow',
+      }).format(d) + ' МСК'
+    );
   }, [event.scheduledAt]);
 
   const mainRoster = players.filter((p) => !p.isSub);
@@ -119,10 +145,14 @@ export function HomeView({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
+    const category = normalizeEditableCategory(form.category);
+    const hasOpponent = category === 'scrim' || category === 'tournament';
     onSaveEvent({
-      ...form,
       title: form.title.trim().slice(0, 100) || 'Событие',
-      place: (form.place || '').trim().slice(0, 80),
+      category,
+      scheduledAt: form.scheduledAt,
+      opponent: hasOpponent ? (form.opponent || '').trim().slice(0, 80) : '',
+      place: '',
       details: (form.details || '').trim().slice(0, 300),
       updatedAt: new Date().toISOString(),
     });
@@ -213,10 +243,10 @@ export function HomeView({
                 <Calendar className="w-3.5 h-3.5 text-[#22C55E]" />
                 {formattedDate}
               </span>
-              {event.place && (
+              {showEventOpponent && (
                 <span className="inline-flex items-center gap-1.5 text-[#E6EAEF]">
-                  <MapPin className="w-3.5 h-3.5 text-[#22C55E]" />
-                  {event.place}
+                  <Swords className="w-3.5 h-3.5 text-[#22C55E]" />
+                  vs {event.opponent}
                 </span>
               )}
             </div>
@@ -400,13 +430,19 @@ export function HomeView({
 
             <div className="grid grid-cols-3 gap-1.5">
               {CATEGORY_OPTIONS.map(({ id, label, Icon }) => {
-                const active = form.category === id;
+                const active = normalizeEditableCategory(form.category) === id;
                 return (
                   <button
                     key={id}
                     type="button"
-                    onClick={() => setForm({ ...form, category: id })}
-                    className={`flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-[11px] font-medium transition-colors ${
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        category: id,
+                        opponent: id === 'rank' ? '' : form.opponent || '',
+                      })
+                    }
+                    className={`flex items-center justify-center gap-1.5 px-2 py-2.5 rounded-lg text-xs font-medium transition-colors ${
                       active
                         ? 'bg-[#16A34A]/22 text-[#4ADE80]'
                         : 'bg-[#0B0E11] text-[#9AA5B1] hover:text-white'
@@ -419,44 +455,58 @@ export function HomeView({
               })}
             </div>
 
-            <input
-              required
-              maxLength={100}
-              placeholder="Название события"
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-            />
+            <div className="space-y-1">
+              <label className="block text-[11px] text-[#9AA5B1]">Название</label>
+              <input
+                required
+                maxLength={100}
+                placeholder="Название события"
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+              />
+            </div>
 
-            <input
-              type="datetime-local"
-              required
-              value={toLocalDatetimeInput(form.scheduledAt)}
-              onChange={(e) => {
-                const parsed = new Date(e.target.value);
-                if (!Number.isNaN(parsed.getTime())) {
-                  setForm({ ...form, scheduledAt: parsed.toISOString() });
-                }
-              }}
-              className="w-full px-3 py-2.5 text-xs bg-[#0B0E11] rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-            />
+            <div className="space-y-1">
+              <label className="block text-[11px] text-[#9AA5B1]">Дата и время (МСК)</label>
+              <input
+                type="datetime-local"
+                required
+                value={toMskDatetimeInput(form.scheduledAt)}
+                onChange={(e) => {
+                  const iso = fromMskDatetimeInput(e.target.value);
+                  if (iso) {
+                    setForm({ ...form, scheduledAt: iso });
+                  }
+                }}
+                className="w-full px-3 py-2.5 text-xs bg-[#0B0E11] rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+              />
+            </div>
 
-            <input
-              maxLength={80}
-              placeholder="Место / формат (напр. Discord, EU, BO3)"
-              value={form.place || ''}
-              onChange={(e) => setForm({ ...form, place: e.target.value })}
-              className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
-            />
+            {(form.category === 'scrim' || form.category === 'tournament') && (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-[#9AA5B1]">Соперник</label>
+                <input
+                  maxLength={80}
+                  placeholder="Название команды соперника"
+                  value={form.opponent || ''}
+                  onChange={(e) => setForm({ ...form, opponent: e.target.value })}
+                  className="w-full px-3 py-2.5 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E]"
+                />
+              </div>
+            )}
 
-            <textarea
-              maxLength={300}
-              rows={2}
-              placeholder="Детали (необязательно)"
-              value={form.details || ''}
-              onChange={(e) => setForm({ ...form, details: e.target.value })}
-              className="w-full px-3 py-2 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E] resize-none"
-            />
+            <div className="space-y-1">
+              <label className="block text-[11px] text-[#9AA5B1]">Описание</label>
+              <textarea
+                maxLength={300}
+                rows={3}
+                placeholder="Описание события"
+                value={form.details || ''}
+                onChange={(e) => setForm({ ...form, details: e.target.value })}
+                className="w-full px-3 py-2 text-sm bg-[#0B0E11] rounded-lg text-white placeholder:text-[#6B7685] focus:outline-none focus:ring-1 focus:ring-[#22C55E] resize-none"
+              />
+            </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
