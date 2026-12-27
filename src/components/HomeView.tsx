@@ -24,7 +24,7 @@ import {
 } from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
-import { RoleIcon } from './RoleIcon';
+import { CaptainBadge, RoleIcon } from './RoleIcon';
 
 interface HomeViewProps {
   event: EventInfo;
@@ -364,11 +364,7 @@ export function HomeView({
                       <span className="font-display text-[15px] font-bold text-[#ECEFF2] tracking-[0.015em] truncate group-hover:text-[#C6F02B] transition-colors">
                         {player.nickname}
                       </span>
-                      {player.isCaptain && (
-                        <span className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] px-1 py-[1px] border border-[#C6F02B]/60 text-[#C6F02B] rounded-[2px] shrink-0">
-                          КАП
-                        </span>
-                      )}
+                      {player.isCaptain && <CaptainBadge />}
                     </div>
                     <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#8E95A0] mt-0.5">
                       <RoleIcon role={player.role} className="w-3 h-3 shrink-0" />

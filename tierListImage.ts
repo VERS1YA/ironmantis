@@ -26,11 +26,11 @@ const TIER_STYLE: Record<TierKey, { color: string; bgFill: string; bgOpacity: st
 };
 
 const ROLE_FRAME_COLOR: Record<string, string> = {
-  top: '#D97706',
-  jungle: '#38BDF8',
+  top: '#F59E0B',
+  jungle: '#10B981',
   mid: '#A78BFA',
   adc: '#F43F5E',
-  sup: '#60A5FA',
+  sup: '#38BDF8',
   sub: '#71717A',
   flex: '#C6F02B',
 };

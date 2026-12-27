@@ -368,7 +368,7 @@ export function DraftView({
                           }`}
                         >
                           <span className="truncate">{player.nickname}</span>
-                          {player.isCaptain && <CaptainBadge className="w-3 h-3" />}
+                          {player.isCaptain && <CaptainBadge className="text-[8px] px-1 py-[1px]" />}
                         </div>
                       )}
                     </div>
@@ -516,7 +516,7 @@ export function DraftView({
               <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#C6F02B] font-semibold">
                 <RoleIcon role={focusedPlayer.role} className="w-3.5 h-3.5" />
                 {focusedPlayer.nickname}
-                {focusedPlayer.isCaptain && <CaptainBadge className="w-3 h-3" />}
+                {focusedPlayer.isCaptain && <CaptainBadge className="text-[8px] px-1 py-[1px]" />}
               </span>
             )}
           </div>

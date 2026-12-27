@@ -16,7 +16,7 @@ import type { LaneRole, MatchResultRecord, PlayerProfile, TierKey } from '../typ
 import { ROLE_LABELS, ROLE_SHORT, TIER_META, TIER_ORDER } from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
-import { RoleIcon } from './RoleIcon';
+import { CaptainBadge, RoleIcon } from './RoleIcon';
 
 interface RosterViewProps {
   players: PlayerProfile[];
@@ -180,11 +180,7 @@ export function RosterView({
                   <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.015em] text-[#ECEFF2] truncate leading-tight">
                     {activePlayer.nickname}
                   </h1>
-                  {activePlayer.isCaptain && (
-                    <span className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] px-1.5 py-0.5 border border-[#C6F02B]/60 text-[#C6F02B] rounded-[2px] shrink-0">
-                      КАП
-                    </span>
-                  )}
+                  {activePlayer.isCaptain && <CaptainBadge className="text-[10px] py-0.5 px-2" />}
                 </div>
                 <div className="flex items-center gap-2 text-[11px] font-mono mt-1">
                   <RoleIcon
@@ -713,11 +709,7 @@ function RosterRow({
             <h3 className="font-display text-base sm:text-lg font-bold text-[#ECEFF2] tracking-[0.015em] truncate group-hover:text-[#C6F02B] transition-colors leading-tight">
               {player.nickname}
             </h3>
-            {player.isCaptain && (
-              <span className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] px-1 py-[1px] border border-[#C6F02B]/60 text-[#C6F02B] rounded-[2px] shrink-0">
-                КАП
-              </span>
-            )}
+            {player.isCaptain && <CaptainBadge />}
             {isMine && (
               <span className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] px-1 py-[1px] bg-[#C6F02B] text-[#111315] rounded-[2px] shrink-0">
                 ВЫ

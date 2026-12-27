@@ -1,14 +1,13 @@
 import type { RoleKey } from '../types';
-import { CaptainBadge } from './RoleIcon';
 
 const PENGU_AVATAR_URL = '/assets/aistudio/pengu_cutout.png';
 
 export const ROLE_FRAME_COLORS: Record<RoleKey, string> = {
-  top: '#D97706',
-  jungle: '#38BDF8',
+  top: '#F59E0B',
+  jungle: '#10B981',
   mid: '#A78BFA',
   adc: '#F43F5E',
-  sup: '#60A5FA',
+  sup: '#38BDF8',
   sub: '#71717A',
 };
 
@@ -35,9 +34,7 @@ export function PlayerAvatar({
   playerId,
   nickname,
   role,
-  isCaptain = false,
   className = 'w-10 h-10 rounded-[2px]',
-  crownClassName = 'w-3 h-3 p-[1.5px]',
 }: PlayerAvatarProps) {
   const resolvedRole: RoleKey = role || PLAYER_ROLE_FALLBACK[playerId.toLowerCase()] || 'sub';
   const frameColor = ROLE_FRAME_COLORS[resolvedRole];
@@ -61,11 +58,6 @@ export function PlayerAvatar({
         className="absolute top-0 left-0 w-2 h-[2px]"
         style={{ backgroundColor: frameColor }}
       />
-      {isCaptain && (
-        <span className="absolute -bottom-1 -right-1 inline-flex items-center justify-center rounded-[1px] bg-[#111315] border border-[#C6F02B]/70">
-          <CaptainBadge className={crownClassName} />
-        </span>
-      )}
     </div>
   );
 }
