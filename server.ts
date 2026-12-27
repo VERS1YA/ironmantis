@@ -661,11 +661,21 @@ function getUpstashConfig(): { url: string; token: string } | null {
   }
 }
 
-function parseSyncStore(raw: string): SyncStore {
+function parseSyncStoreStrict(raw: string): SyncStore | null {
   try {
     const parsed = JSON.parse(raw) as Partial<SyncStore>;
-    if (!parsed || typeof parsed !== 'object') return createEmptyStore();
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parseSyncStoreObject(parsed);
+  } catch {
+    return null;
+  }
+}
 
+function parseSyncStore(raw: string): SyncStore {
+  return parseSyncStoreStrict(raw) ?? createEmptyStore();
+}
+
+function parseSyncStoreObject(parsed: Partial<SyncStore>): SyncStore {
     const playerLinks: Record<string, PlayerLink> = {};
     if (parsed.playerLinks && typeof parsed.playerLinks === 'object') {
       for (const [k, v] of Object.entries(parsed.playerLinks)) {
@@ -829,9 +839,6 @@ function parseSyncStore(raw: string): SyncStore {
       scheduleEvent,
       notifSubscribers,
     };
-  } catch {
-    return createEmptyStore();
-  }
 }
 
 const syncStore: SyncStore = loadSyncStore();
@@ -842,6 +849,7 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let redisWriteInFlight = false;
 let redisWriteDirty = false;
 let redisHydrated = false;
+let redisHydratePromise: Promise<boolean> | null = null;
 
 function loadSyncStore(): SyncStore {
   try {
@@ -852,76 +860,99 @@ function loadSyncStore(): SyncStore {
   }
 }
 
-async function hydrateSyncStoreFromRedis(): Promise<void> {
+async function hydrateSyncStoreFromRedis(): Promise<boolean> {
   const cfg = getUpstashConfig();
-  if (!cfg) return;
-  try {
-    const resp = await fetch(`${cfg.url}/get/${encodeURIComponent(REDIS_SYNC_KEY)}`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${cfg.token}` },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!resp.ok) {
-      console.error('Upstash Redis read failed with status:', resp.status);
-      return;
+  if (!cfg) return true;
+  if (redisHydrated) return true;
+  if (redisHydratePromise) return redisHydratePromise;
+
+  redisHydratePromise = (async () => {
+    try {
+      const resp = await fetch(`${cfg.url}/get/${encodeURIComponent(REDIS_SYNC_KEY)}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${cfg.token}` },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!resp.ok) {
+        console.error('Upstash Redis read failed with status:', resp.status);
+        return false;
+      }
+      const body = (await resp.json()) as { result?: unknown };
+      if (body.result === null || body.result === undefined) {
+        redisHydrated = true;
+        return true;
+      }
+      if (typeof body.result !== 'string') {
+        console.error('Unexpected Upstash Redis payload type; refusing to mark store hydrated');
+        return false;
+      }
+      if (body.result.length > 0) {
+        const remote = parseSyncStoreStrict(body.result);
+        if (!remote) {
+          console.error('Failed to parse Upstash Redis sync state; refusing to overwrite remote data');
+          return false;
+        }
+        syncStore.lastUpdateId = Math.max(syncStore.lastUpdateId, remote.lastUpdateId);
+        syncStore.playerLinks = { ...remote.playerLinks, ...syncStore.playerLinks };
+        syncStore.lobbies = { ...remote.lobbies, ...syncStore.lobbies };
+        for (const [pid, remoteTiers] of Object.entries(remote.playerTiers)) {
+          const local = syncStore.playerTiers[pid];
+          if (!local || new Date(remoteTiers.updatedAt).getTime() >= new Date(local.updatedAt).getTime()) {
+            syncStore.playerTiers[pid] = remoteTiers;
+          }
+        }
+        syncStore.tgSessions = { ...remote.tgSessions, ...syncStore.tgSessions };
+        for (const [id, remoteDraft] of Object.entries(remote.teamDrafts)) {
+          const local = syncStore.teamDrafts[id];
+          if (
+            !local ||
+            new Date(remoteDraft.updatedAt).getTime() >= new Date(local.updatedAt).getTime()
+          ) {
+            syncStore.teamDrafts[id] = remoteDraft;
+          }
+        }
+        for (const [id, remoteMatch] of Object.entries(remote.matches)) {
+          const local = syncStore.matches[id];
+          if (
+            !local ||
+            new Date(remoteMatch.updatedAt).getTime() >= new Date(local.updatedAt).getTime()
+          ) {
+            syncStore.matches[id] = remoteMatch;
+          }
+        }
+        if (remote.scheduleEvent) {
+          const localEv = syncStore.scheduleEvent;
+          const remoteTs = remote.scheduleEvent.updatedAt
+            ? new Date(remote.scheduleEvent.updatedAt).getTime() || 0
+            : 0;
+          const localTs = localEv?.updatedAt ? new Date(localEv.updatedAt).getTime() || 0 : 0;
+          if (!localEv || remoteTs >= localTs) {
+            syncStore.scheduleEvent = remote.scheduleEvent;
+          }
+        }
+        for (const [k, remoteSub] of Object.entries(remote.notifSubscribers)) {
+          const local = syncStore.notifSubscribers[k];
+          if (
+            !local ||
+            new Date(remoteSub.updatedAt).getTime() >= new Date(local.updatedAt).getTime()
+          ) {
+            syncStore.notifSubscribers[k] = remoteSub;
+          }
+        }
+        pruneStore();
+        writeLocalSyncFile();
+      }
+      redisHydrated = true;
+      return true;
+    } catch {
+      console.error('Failed to hydrate Telegram sync state from Upstash Redis');
+      return false;
+    } finally {
+      redisHydratePromise = null;
     }
-    const body = (await resp.json()) as { result?: unknown };
-    if (typeof body.result === 'string' && body.result.length > 0) {
-      const remote = parseSyncStore(body.result);
-      syncStore.lastUpdateId = Math.max(syncStore.lastUpdateId, remote.lastUpdateId);
-      syncStore.playerLinks = { ...remote.playerLinks, ...syncStore.playerLinks };
-      syncStore.lobbies = { ...remote.lobbies, ...syncStore.lobbies };
-      for (const [pid, remoteTiers] of Object.entries(remote.playerTiers)) {
-        const local = syncStore.playerTiers[pid];
-        if (!local || new Date(remoteTiers.updatedAt).getTime() >= new Date(local.updatedAt).getTime()) {
-          syncStore.playerTiers[pid] = remoteTiers;
-        }
-      }
-      syncStore.tgSessions = { ...remote.tgSessions, ...syncStore.tgSessions };
-      for (const [id, remoteDraft] of Object.entries(remote.teamDrafts)) {
-        const local = syncStore.teamDrafts[id];
-        if (
-          !local ||
-          new Date(remoteDraft.updatedAt).getTime() >= new Date(local.updatedAt).getTime()
-        ) {
-          syncStore.teamDrafts[id] = remoteDraft;
-        }
-      }
-      for (const [id, remoteMatch] of Object.entries(remote.matches)) {
-        const local = syncStore.matches[id];
-        if (
-          !local ||
-          new Date(remoteMatch.updatedAt).getTime() >= new Date(local.updatedAt).getTime()
-        ) {
-          syncStore.matches[id] = remoteMatch;
-        }
-      }
-      if (remote.scheduleEvent) {
-        const localEv = syncStore.scheduleEvent;
-        const remoteTs = remote.scheduleEvent.updatedAt
-          ? new Date(remote.scheduleEvent.updatedAt).getTime() || 0
-          : 0;
-        const localTs = localEv?.updatedAt ? new Date(localEv.updatedAt).getTime() || 0 : 0;
-        if (!localEv || remoteTs >= localTs) {
-          syncStore.scheduleEvent = remote.scheduleEvent;
-        }
-      }
-      for (const [k, remoteSub] of Object.entries(remote.notifSubscribers)) {
-        const local = syncStore.notifSubscribers[k];
-        if (
-          !local ||
-          new Date(remoteSub.updatedAt).getTime() >= new Date(local.updatedAt).getTime()
-        ) {
-          syncStore.notifSubscribers[k] = remoteSub;
-        }
-      }
-      pruneStore();
-      writeLocalSyncFile();
-    }
-    redisHydrated = true;
-  } catch {
-    console.error('Failed to hydrate Telegram sync state from Upstash Redis');
-  }
+  })();
+
+  return redisHydratePromise;
 }
 
 function prunePendingCodes(): void {
@@ -1015,9 +1046,20 @@ function writeLocalSyncFile(): void {
   }
 }
 
-async function flushSyncStoreToRedis(): Promise<void> {
+async function flushSyncStoreToRedis(skipHydrateBeforeWrite = false): Promise<void> {
   const cfg = getUpstashConfig();
   if (!cfg) return;
+  if (!redisHydrated) {
+    if (skipHydrateBeforeWrite) {
+      console.error('Skipped Upstash Redis write on shutdown because store is not hydrated');
+      return;
+    }
+    const ok = await hydrateSyncStoreFromRedis();
+    if (!ok || !redisHydrated) {
+      console.error('Refusing to overwrite Upstash Redis before hydration succeeds');
+      return;
+    }
+  }
   if (redisWriteInFlight) {
     redisWriteDirty = true;
     return;
@@ -1040,7 +1082,6 @@ async function flushSyncStoreToRedis(): Promise<void> {
         console.error('Upstash Redis write failed with status:', resp.status);
         break;
       }
-      redisHydrated = true;
     } while (redisWriteDirty);
   } catch {
     console.error('Failed to persist Telegram sync state to Upstash Redis');
@@ -1951,7 +1992,7 @@ async function handleTelegramUpdate(
   token: string,
   teamChatId: string
 ) {
-  // 1) Bot commands in DM or group (/start, /info, /profile @tag, /myprofile, /notification, /me)
+  // 1) Bot commands in DM or group (/start, /info, /profile @tag, /myprofile, /notification)
   const msg = update.message as
     | {
         message_id?: unknown;
@@ -2108,13 +2149,12 @@ async function handleTelegramUpdate(
       return;
     }
 
-    // Command matchers
+    // Command matchers (strip optional @botname suffix appended by Telegram slash menu)
     const isInfo = /^\/info(?:@\w+)?$/i.test(text);
     const isNotification = /^\/notification(?:@\w+)?$/i.test(text);
-    const isStartOrAuth = /^\/(?:start|auth)(?:@\w+)?(?:\s+auth)?$/i.test(text);
-    const isMe = /^\/me(?:@\w+)?$/i.test(text);
+    const isStart = /^\/start(?:@\w+)?$/i.test(text);
     const isMyProfile = /^\/(?:my(?:\s+profile|profile|_profile)?)(?:@\w+)?$/i.test(text);
-    const profileCmdMatch = text.match(/^\/profile(?:@\w+)?(?:\s+([\s\S]+))?$/i);
+    const profileCmdMatch = text.match(/^\/profile(?:@(\w+))?(?:\s+([\s\S]+))?$/i);
 
     if (isInfo && (isPrivate || isTeamGroup)) {
       await telegramApiCall(token, 'sendMessage', {
@@ -2177,8 +2217,46 @@ async function handleTelegramUpdate(
     }
 
     if (profileCmdMatch && (isPrivate || isTeamGroup)) {
-      const rawArg = (profileCmdMatch[1] || '').trim();
+      const cmdBotSuffix = (profileCmdMatch[1] || '').trim().toLowerCase();
+      const knownBotUsername = (
+        cachedBotUsername ||
+        process.env.TELEGRAM_BOT_USERNAME ||
+        ''
+      )
+        .trim()
+        .replace(/^@/, '')
+        .toLowerCase();
+      const botHandles = new Set<string>(
+        [cmdBotSuffix, knownBotUsername].filter(Boolean)
+      );
+
+      // Strip leading @bot_username mentions (e.g. if Telegram autocomplete inserted /profile @ironmantis_bot @player)
+      const tokens = (profileCmdMatch[2] || '')
+        .trim()
+        .split(/\s+/)
+        .filter((t) => {
+          if (!t) return false;
+          if (t.startsWith('@')) {
+            const clean = t.slice(1).toLowerCase();
+            if (botHandles.has(clean)) return false;
+          }
+          return true;
+        });
+      const rawArg = tokens.join(' ').trim();
+
       if (!rawArg) {
+        // Check if caller actually tapped /profile @ironmantis_bot with no player tag
+        const hadBotMention = (profileCmdMatch[2] || '')
+          .trim()
+          .split(/\s+/)
+          .some((t) => t.startsWith('@') && botHandles.has(t.slice(1).toLowerCase()));
+        if (hadBotMention) {
+          await telegramApiCall(token, 'sendMessage', {
+            chat_id: msgChatId,
+            text: 'ℹ️ Укажите тег игрока после команды, например: /profile @username (или отправьте /myprofile для своего профиля).',
+          });
+          return;
+        }
         // Without argument fall back to caller's own profile if bound, else hint
         const selfLink = syncStore.playerLinks[userKey];
         if (selfLink && selfLink.playerId) {
@@ -2196,9 +2274,15 @@ async function handleTelegramUpdate(
       let resolvedNickname: string | undefined;
       let resolvedRole: RoleValue | undefined;
 
-      // 1) text_mention entity (users without @username)
+      // 1) text_mention entity (users without @username) — skip bot users
       const mentionEntity = Array.isArray(msg.entities)
-        ? msg.entities.find((e) => e.type === 'text_mention' && e.user?.id !== undefined)
+        ? msg.entities.find((e) => {
+            if (e.type !== 'text_mention' || e.user?.id === undefined) return false;
+            const u = e.user as { id?: number | string; is_bot?: boolean; username?: string };
+            if (u.is_bot) return false;
+            if (u.username && botHandles.has(u.username.toLowerCase())) return false;
+            return true;
+          })
         : undefined;
       if (mentionEntity?.user?.id !== undefined) {
         const targetKey = hashTgUserId(mentionEntity.user.id);
@@ -2213,7 +2297,7 @@ async function handleTelegramUpdate(
       // 2) @username match against registered playerLinks
       if (!resolvedPlayerId && rawArg.startsWith('@')) {
         const handle = rawArg.slice(1).split(/\s+/)[0].trim().toLowerCase();
-        if (handle) {
+        if (handle && !botHandles.has(handle)) {
           const matchedLink = Object.values(syncStore.playerLinks).find(
             (l) => l.tgUsername && l.tgUsername.toLowerCase() === handle && l.playerId
           );
@@ -2223,7 +2307,7 @@ async function handleTelegramUpdate(
             resolvedRole = matchedLink.role;
           } else {
             const byAlias = KNOWN_ROSTER.find((p) =>
-              p.aliases.some((a) => handle === a || handle.includes(a))
+              p.aliases.some((a) => handle === a || (a.length >= 4 && handle.includes(a)))
             );
             if (byAlias) {
               resolvedPlayerId = byAlias.id;
@@ -2237,17 +2321,19 @@ async function handleTelegramUpdate(
       // 3) Nickname / id / alias match
       if (!resolvedPlayerId) {
         const needle = rawArg.replace(/^@/, '').toLowerCase();
-        const byRoster = KNOWN_ROSTER.find(
-          (p) =>
-            p.id.toLowerCase() === needle ||
-            p.nickname.toLowerCase() === needle ||
-            p.displayLabel.toLowerCase() === needle ||
-            p.aliases.some((a) => a === needle || needle.includes(a))
-        );
-        if (byRoster) {
-          resolvedPlayerId = byRoster.id;
-          resolvedNickname = byRoster.nickname;
-          resolvedRole = byRoster.role;
+        if (needle && !botHandles.has(needle)) {
+          const byRoster = KNOWN_ROSTER.find(
+            (p) =>
+              p.id.toLowerCase() === needle ||
+              p.nickname.toLowerCase() === needle ||
+              p.displayLabel.toLowerCase() === needle ||
+              p.aliases.some((a) => a === needle || (a.length >= 4 && needle.includes(a)))
+          );
+          if (byRoster) {
+            resolvedPlayerId = byRoster.id;
+            resolvedNickname = byRoster.nickname;
+            resolvedRole = byRoster.role;
+          }
         }
       }
 
@@ -2286,20 +2372,7 @@ async function handleTelegramUpdate(
       return;
     }
 
-    if (isMe && (isPrivate || isTeamGroup)) {
-      const link = syncStore.playerLinks[userKey];
-      await telegramApiCall(token, 'sendMessage', {
-        chat_id: msgChatId,
-        text:
-          link && link.playerId
-            ? `👤 Вы привязаны как <b>${escapeHtml(formatAuthProfileLabel(link))}</b>.\nСписок команд: /info`
-            : '⚠️ Вы ещё не зарегистрированы. Отправьте /start, чтобы привязать свой аккаунт.',
-        parse_mode: 'HTML',
-      });
-      return;
-    }
-
-    if (isStartOrAuth && (isPrivate || isTeamGroup)) {
+    if (isStart && (isPrivate || isTeamGroup)) {
       if (isPrivate) {
         const allowed = await isMemberOfTeamChat(
           token,
@@ -2542,8 +2615,8 @@ async function handleTelegramUpdate(
       return;
     }
 
-    // 2c) 2-step permanent registration flow (reg:pick / reg:back / reg:confirm / legacy auth)
-    const regPickMatch = rawData.match(/^(?:reg:pick|auth):([a-z0-9_]{2,40})$/);
+    // 2c) 2-step permanent registration flow (reg:pick / reg:back / reg:confirm)
+    const regPickMatch = rawData.match(/^reg:pick:([a-z0-9_]{2,40})$/);
     const regBack = rawData === 'reg:back';
     const regConfirmMatch = rawData.match(/^reg:confirm:([a-z0-9_]{2,40})$/);
 
@@ -2908,26 +2981,61 @@ async function runTelegramPollingLoop() {
 
   await ensureBotUsername(token);
 
-  // Wipe old cached command menus across all scopes and register only the current commands
-  const botCommands = [
-    { command: 'start', description: 'Регистрация в системе Iron Mantis' },
+  // Wipe old cached command menus across all scopes and languages, then register only current commands
+  const privateBotCommands = [
+    { command: 'start', description: 'Регистрация и вход на сайт' },
     { command: 'info', description: 'Справочник команд' },
     { command: 'profile', description: 'Статистика и пул игрока (@тег)' },
     { command: 'myprofile', description: 'Моя статистика и пул' },
     { command: 'notification', description: 'Личные уведомления о матчах' },
   ];
+  const groupBotCommands = [
+    { command: 'info', description: 'Справочник команд' },
+    { command: 'profile', description: 'Статистика и пул игрока (@тег)' },
+    { command: 'myprofile', description: 'Моя статистика и пул' },
+  ];
   const { chatId: teamChatId } = getTelegramCredentials();
-  const scopes: Array<Record<string, unknown>> = [
+  const clearScopes: Array<Record<string, unknown>> = [
     { type: 'default' },
     { type: 'all_private_chats' },
     { type: 'all_group_chats' },
+    { type: 'all_chat_administrators' },
   ];
   if (teamChatId) {
-    scopes.push({ type: 'chat', chat_id: teamChatId });
+    clearScopes.push({ type: 'chat', chat_id: teamChatId });
+    clearScopes.push({ type: 'chat_administrators', chat_id: teamChatId });
   }
-  for (const scope of scopes) {
+  for (const scope of clearScopes) {
     await telegramApiCall(token, 'deleteMyCommands', { scope }, 6000);
-    await telegramApiCall(token, 'setMyCommands', { scope, commands: botCommands }, 6000);
+    for (const language_code of ['ru', 'en']) {
+      await telegramApiCall(token, 'deleteMyCommands', { scope, language_code }, 6000);
+    }
+  }
+  await telegramApiCall(
+    token,
+    'setMyCommands',
+    { scope: { type: 'default' }, commands: privateBotCommands },
+    6000
+  );
+  await telegramApiCall(
+    token,
+    'setMyCommands',
+    { scope: { type: 'all_private_chats' }, commands: privateBotCommands },
+    6000
+  );
+  await telegramApiCall(
+    token,
+    'setMyCommands',
+    { scope: { type: 'all_group_chats' }, commands: groupBotCommands },
+    6000
+  );
+  if (teamChatId) {
+    await telegramApiCall(
+      token,
+      'setMyCommands',
+      { scope: { type: 'chat', chat_id: teamChatId }, commands: groupBotCommands },
+      6000
+    );
   }
 
   while (!syncLoopStopped) {
@@ -3030,7 +3138,10 @@ async function createServer() {
     });
   });
 
-  app.get('/api/telegram/reactions', (_req, res) => {
+  app.get('/api/telegram/reactions', async (_req, res) => {
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+    }
     const result: Record<
       string,
       { messageId: number; reactions: TrackedTgReaction[]; updatedAt: string }
@@ -3196,8 +3307,11 @@ async function createServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/players/tiers', (_req, res) => {
+  app.get('/api/players/tiers', async (_req, res) => {
     res.set('Cache-Control', 'no-store');
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+    }
     res.json({ tiers: syncStore.playerTiers });
   });
 
@@ -3211,6 +3325,10 @@ async function createServer() {
 
     if (getUpstashConfig() && !redisHydrated) {
       await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
     }
 
     let authorized = false;
@@ -3312,6 +3430,10 @@ async function createServer() {
     }
     if (getUpstashConfig() && !redisHydrated) {
       await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
     }
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
@@ -3352,6 +3474,10 @@ async function createServer() {
     }
     if (getUpstashConfig() && !redisHydrated) {
       await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
     }
     const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     if (!MATCH_ID_RE.test(id)) {
@@ -3386,6 +3512,10 @@ async function createServer() {
     }
     if (getUpstashConfig() && !redisHydrated) {
       await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
     }
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
@@ -3889,7 +4019,7 @@ async function createServer() {
     }
     pruneStore();
     writeLocalSyncFile();
-    void flushSyncStoreToRedis().finally(() => {
+    void flushSyncStoreToRedis(true).finally(() => {
       server.close(() => process.exit(0));
     });
   };

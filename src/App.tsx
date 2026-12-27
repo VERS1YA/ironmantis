@@ -440,21 +440,18 @@ function AppShell() {
 
       setSyncing(true);
       try {
-        // Load official shared roster + latest per-player tier-list edits
+        // Load official shared roster + latest per-player tier-list edits.
+        // Never auto-overwrite Firestore with local defaults on empty/failed reads.
         const [sharedPlayers, serverTiers] = await Promise.all([
           fetchSharedPlayers(),
           fetchServerPlayerTiers(),
         ]);
-        if (sharedPlayers && sharedPlayers.length > 0) {
-          const merged = mergeServerTiers(sharedPlayers, serverTiers);
-          setPlayers(merged);
-          localStore.setPlayers(merged);
-        } else if (isAdminUser(nextUser)) {
-          // Only verified admin can seed the shared /players collection
-          const currentPlayers = localStore.getPlayers();
-          await Promise.all(
-            currentPlayers.map((p) => saveSharedPlayerToCloud(nextUser.uid, p))
-          );
+        const basePlayers =
+          sharedPlayers && sharedPlayers.length > 0 ? sharedPlayers : localStore.getPlayers();
+        const mergedPlayers = mergeServerTiers(basePlayers, serverTiers);
+        if ((sharedPlayers && sharedPlayers.length > 0) || mergedPlayers !== basePlayers) {
+          setPlayers(mergedPlayers);
+          localStore.setPlayers(mergedPlayers);
         }
 
         // Load official shared upcoming event (prefer newer between Firestore and server Redis)
@@ -469,8 +466,6 @@ function AppShell() {
         if (bestEvent) {
           setEvent(bestEvent);
           localStore.setEvent(bestEvent);
-        } else if (isAdminUser(nextUser)) {
-          await saveSharedEventToCloud(nextUser.uid, localStore.getEvent());
         }
 
         if (isAdminUser(nextUser)) {

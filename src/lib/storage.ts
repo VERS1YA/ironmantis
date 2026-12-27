@@ -61,6 +61,12 @@ function toIsoString(val: unknown): string {
   return new Date().toISOString();
 }
 
+function toOptionalIsoString(val: unknown): string | undefined {
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof val === 'string' && !Number.isNaN(new Date(val).getTime())) return val;
+  return undefined;
+}
+
 function sanitizeArray(arr: string[], maxLen: number): string[] {
   return arr.slice(0, maxLen).map((s) => (typeof s === 'string' ? s.slice(0, 64) : ''));
 }
@@ -146,7 +152,7 @@ export async function fetchSharedEvent(): Promise<EventInfo | null> {
       opponent,
       place: d.place ? String(d.place) : '',
       details: d.details ? String(d.details) : '',
-      updatedAt: toIsoString(d.updatedAt),
+      updatedAt: toOptionalIsoString(d.updatedAt),
     };
   } catch (error) {
     console.warn(`Could not load shared event (${path}):`, error);
@@ -206,7 +212,7 @@ export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
           C: Array.isArray(d.tierC) ? d.tierC.map(String) : [],
           D: Array.isArray(d.tierD) ? d.tierD.map(String) : [],
         },
-        updatedAt: toIsoString(d.updatedAt),
+        updatedAt: toOptionalIsoString(d.updatedAt),
       });
     });
 
