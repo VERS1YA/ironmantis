@@ -17,12 +17,12 @@ const CHAMP_BY_ID = new Map<string, Champion>(CHAMPIONS.map((c) => [c.id, c]));
 
 const TIER_ORDER: TierKey[] = ['S', 'A', 'B', 'C', 'D'];
 
-const TIER_STYLE: Record<TierKey, { color: string; bg: string; bar: string }> = {
-  S: { color: '#FB923C', bg: 'rgba(249, 115, 22, 0.14)', bar: '#FB923C' },
-  A: { color: '#FDE047', bg: 'rgba(234, 179, 8, 0.12)', bar: '#FDE047' },
-  B: { color: '#4ADE80', bg: 'rgba(34, 197, 94, 0.12)', bar: '#4ADE80' },
-  C: { color: '#60A5FA', bg: 'rgba(59, 130, 246, 0.12)', bar: '#60A5FA' },
-  D: { color: '#F87171', bg: 'rgba(239, 68, 68, 0.12)', bar: '#F87171' },
+const TIER_STYLE: Record<TierKey, { color: string; bgFill: string; bgOpacity: string; bar: string }> = {
+  S: { color: '#FB923C', bgFill: '#F97316', bgOpacity: '0.14', bar: '#FB923C' },
+  A: { color: '#FDE047', bgFill: '#EAB308', bgOpacity: '0.12', bar: '#FDE047' },
+  B: { color: '#4ADE80', bgFill: '#22C55E', bgOpacity: '0.12', bar: '#4ADE80' },
+  C: { color: '#60A5FA', bgFill: '#3B82F6', bgOpacity: '0.12', bar: '#60A5FA' },
+  D: { color: '#F87171', bgFill: '#EF4444', bgOpacity: '0.12', bar: '#F87171' },
 };
 
 const ROLE_FRAME_COLOR: Record<string, string> = {
@@ -57,12 +57,16 @@ function escapePango(raw: string): string {
 function formatDateRu(iso?: string): string {
   const d = iso ? new Date(iso) : new Date();
   if (Number.isNaN(d.getTime())) return '';
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Europe/Moscow',
-  }).format(d);
+  try {
+    return new Intl.DateTimeFormat('ru-RU', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'Europe/Moscow',
+    }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
 }
 
 async function renderTextImage(options: {
@@ -75,7 +79,16 @@ async function renderTextImage(options: {
 }): Promise<{ input: Buffer; width: number; height: number }> {
   const fontfile = options.bold ? FONT_BOLD : FONT_REGULAR;
   const hasBundledFont = fs.existsSync(fontfile);
-  const safe = escapePango(options.text);
+  const trimmed = options.text.trim();
+  if (!trimmed) {
+    const empty = await sharp({
+      create: { width: 1, height: 1, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    })
+      .png()
+      .toBuffer();
+    return { input: empty, width: 1, height: 1 };
+  }
+  const safe = escapePango(trimmed);
   const markup = `<span foreground="${options.color}">${safe}</span>`;
   const ptSize = Math.max(8, Math.round(options.fontSizePx * 0.75 * 10) / 10);
   const { data, info } = await sharp({
@@ -134,7 +147,7 @@ async function buildChampionPortrait(
   }
 
   const bgColor = champ?.color || '#1A1D21';
-  const shortTxt = champ?.short || champId.slice(0, 2).toUpperCase();
+  const shortTxt = (champ?.short || champId.slice(0, 2) || '?').toUpperCase();
   const base = await sharp(
     Buffer.from(
       `<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg"><rect width="${size}" height="${size}" rx="${radius}" ry="${radius}" fill="${bgColor}"/><rect x="0.5" y="0.5" width="${size - 1}" height="${size - 1}" rx="${radius}" ry="${radius}" fill="none" stroke="#262A30" stroke-width="1"/></svg>`
@@ -270,7 +283,7 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
     const st = TIER_STYLE[rl.tier];
     rowTopYs.push(curY);
     shapes += `
-      <rect x="${PAD}" y="${curY}" width="${BADGE_W}" height="${rl.rowH}" fill="${st.bg}"/>
+      <rect x="${PAD}" y="${curY}" width="${BADGE_W}" height="${rl.rowH}" fill="${st.bgFill}" fill-opacity="${st.bgOpacity}"/>
       <rect x="${PAD}" y="${curY}" width="3" height="${rl.rowH}" fill="${st.bar}"/>
       <line x1="${PAD + BADGE_W}" y1="${curY}" x2="${PAD + BADGE_W}" y2="${curY + rl.rowH}" stroke="#262A30" stroke-width="1"/>
     `;
@@ -435,18 +448,18 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
     fontSizePx: 13,
   });
   const dateStr = formatDateRu(input.updatedAt);
-  const footRight = await renderTextImage({
-    text: dateStr ? `Обновлено: ${dateStr}` : '',
-    color: '#8E95A0',
-    bold: false,
-    fontSizePx: 13,
-  });
   composites.push({
     input: footLeft.input,
     left: PAD + 2,
     top: footerY,
   });
   if (dateStr) {
+    const footRight = await renderTextImage({
+      text: `Обновлено: ${dateStr}`,
+      color: '#8E95A0',
+      bold: false,
+      fontSizePx: 13,
+    });
     composites.push({
       input: footRight.input,
       left: PAD + INNER_W - 2 - footRight.width,

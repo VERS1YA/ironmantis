@@ -579,7 +579,10 @@ function AppShell() {
       });
 
       if (admin && user) {
-        saveSharedPlayerToCloud(user.uid, updated).catch((e) => console.error(e));
+        saveSharedPlayerToCloud(user.uid, updated).catch((e) => {
+          console.error(e);
+          setRosterSaveError('Не удалось сохранить изменения в Firestore — проверьте соединение');
+        });
       }
 
       void saveServerPlayerTiers(updated.id, updated.tiers, tgSessionToken).then((res) => {
@@ -593,12 +596,20 @@ function AppShell() {
               // storage unavailable
             }
             setRosterSaveError('Сессия Telegram устарела — подтвердите вход заново');
+            if (previous) {
+              setPlayers(previous);
+              localStore.setPlayers(previous);
+            }
           } else {
-            setRosterSaveError(res.message || 'Не удалось сохранить изменения');
-          }
-          if (previous) {
-            setPlayers(previous);
-            localStore.setPlayers(previous);
+            setRosterSaveError(
+              admin
+                ? `Не удалось синхронизировать с ботом: ${res.message || 'ошибка сервера'}`
+                : res.message || 'Не удалось сохранить изменения'
+            );
+            if (!admin && previous) {
+              setPlayers(previous);
+              localStore.setPlayers(previous);
+            }
           }
         }
       });

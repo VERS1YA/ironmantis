@@ -1747,9 +1747,15 @@ async function sendTelegramPhoto(
 ): Promise<{ ok: boolean; status: number; description?: string }> {
   try {
     const form = new FormData();
+    const isLongCaption = captionHtml.length > 1000;
+    const safeCaption = isLongCaption
+      ? captionHtml.replace(/<[^>]+>/g, '').slice(0, 1000)
+      : captionHtml;
     form.append('chat_id', String(chatId));
-    form.append('caption', captionHtml);
-    form.append('parse_mode', 'HTML');
+    form.append('caption', safeCaption);
+    if (!isLongCaption) {
+      form.append('parse_mode', 'HTML');
+    }
     form.append(
       'photo',
       new Blob([new Uint8Array(pngBuffer)], { type: 'image/png' }),
@@ -1758,7 +1764,7 @@ async function sendTelegramPhoto(
     const resp = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
       method: 'POST',
       body: form,
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(25000),
     });
     const body = (await resp.json().catch(() => null)) as {
       ok?: boolean;
@@ -1884,7 +1890,7 @@ async function sendPlayerProfileCard(
       console.error('Failed to send profile photo:', photoRes.status, photoRes.description);
       await telegramApiCall(token, 'sendMessage', {
         chat_id: chatId,
-        text: captionHtml,
+        text: `${captionHtml}\n\n<i>⚠️ Не удалось отправить картинку пула (${escapeHtml(photoRes.description || String(photoRes.status))}).</i>`,
         parse_mode: 'HTML',
       });
     }
@@ -3114,7 +3120,7 @@ async function createServer() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '256kb' }));
 
   await hydrateSyncStoreFromRedis();
 
@@ -3544,10 +3550,17 @@ async function createServer() {
 
   async function resolveTeamMember(req: express.Request): Promise<
     | { ok: true; isAdmin: boolean; authorLabel: string }
-    | { ok: false; status: 401 | 403; message: string }
+    | { ok: false; status: 401 | 403 | 503; message: string }
   > {
     if (getUpstashConfig() && !redisHydrated) {
       await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        return {
+          ok: false,
+          status: 503,
+          message: 'Хранилище временно недоступно — повторите позже',
+        };
+      }
     }
 
     let authenticated = false;
@@ -3769,6 +3782,14 @@ async function createServer() {
         : 'flex';
     const tgName = cleanText(body.tgName, 40);
 
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+
     const updatedLobbies = applyPlayerLinkToStore(
       tgUserKey,
       playerId,
@@ -3776,6 +3797,7 @@ async function createServer() {
       role,
       tgName
     );
+    persistNow();
 
     const { token, chatId, configured } = getTelegramCredentials();
     if (configured) {
@@ -3831,6 +3853,10 @@ async function createServer() {
         message: 'Уведомления Telegram ещё не настроены на сервере',
       });
       return;
+    }
+
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
     }
 
     const rawLobbyId = typeof body.lobbyId === 'string' ? body.lobbyId.trim() : '';
