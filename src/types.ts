@@ -35,6 +35,18 @@ export interface PlayerProfile {
   updatedAt?: string;
 }
 
+export interface FormerPlayerEntry {
+  id: string;
+  nickname: string;
+  role: RoleKey;
+  isSub: boolean;
+  isCaptain?: boolean;
+  bio?: string;
+  joinedAt?: string; // YYYY-MM-DD
+  leftAt: string; // YYYY-MM-DD
+  removedAt: string; // ISO
+}
+
 export type EventCategory = 'rank' | 'tournament' | 'scrim' | 'match' | 'training' | 'meeting' | 'other';
 
 export interface EventInfo {

@@ -92,6 +92,18 @@ interface RosterPlayerEntry {
   aliases?: string[];
 }
 
+interface FormerPlayerEntry {
+  id: string;
+  nickname: string;
+  role: RoleValue;
+  isSub: boolean;
+  isCaptain?: boolean;
+  bio?: string;
+  joinedAt?: string;
+  leftAt: string;
+  removedAt: string;
+}
+
 const KNOWN_ROSTER: KnownPlayer[] = [
   {
     id: 'vers1ya',
@@ -216,6 +228,30 @@ function getActiveRosterEntries(): RosterPlayerEntry[] {
 
 function getActiveRoster(): KnownPlayer[] {
   return getActiveRosterEntries().map(rosterEntryToKnownPlayer);
+}
+
+function getFormerPlayers(): FormerPlayerEntry[] {
+  const list = Array.isArray(syncStore.formerPlayers) ? syncStore.formerPlayers : [];
+  return [...list].sort(
+    (a, b) => new Date(b.removedAt).getTime() - new Date(a.removedAt).getTime()
+  );
+}
+
+function getTodayMoscowDate(): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Moscow',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || '';
+    const res = `${get('year')}-${get('month')}-${get('day')}`;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(res)) return res;
+  } catch {
+    // fallback below
+  }
+  return new Date().toISOString().slice(0, 10);
 }
 
 function formatAuthProfileLabel(link: {
@@ -400,6 +436,7 @@ interface NotifSubscriber {
 interface SyncStore {
   lastUpdateId: number;
   roster?: RosterPlayerEntry[];
+  formerPlayers?: FormerPlayerEntry[];
   playerLinks: Record<string, PlayerLink>;
   lobbies: Record<string, TrackedLobby>;
   playerTiers: Record<string, StoredPlayerTiers>;
@@ -438,9 +475,56 @@ const PLAYER_ID_RE = /^[a-zA-Z0-9_-]{2,40}$/;
 const FORBIDDEN_IDS = new Set(['__proto__', 'constructor', 'prototype']);
 const JOINED_AT_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ROSTER_SIZE = 30;
+const MAX_FORMER_PLAYERS = 100;
 
 function isSafePlayerId(id: string): boolean {
   return PLAYER_ID_RE.test(id) && !FORBIDDEN_IDS.has(id);
+}
+
+function sanitizeFormerPlayers(raw: unknown): FormerPlayerEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: FormerPlayerEntry[] = [];
+  const seen = new Set<string>();
+  const nowIso = new Date().toISOString();
+  const today = getTodayMoscowDate();
+  for (const item of raw) {
+    if (out.length >= MAX_FORMER_PLAYERS) break;
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const id = typeof r.id === 'string' ? r.id.trim().toLowerCase() : '';
+    if (!isSafePlayerId(id) || seen.has(id)) continue;
+    const nickname = typeof r.nickname === 'string' ? r.nickname.trim().slice(0, 40) : '';
+    if (!nickname) continue;
+    const roleRaw = typeof r.role === 'string' ? r.role.trim().toLowerCase() : '';
+    if (!VALID_ROLES.has(roleRaw)) continue;
+    const joinedAt =
+      typeof r.joinedAt === 'string' && JOINED_AT_RE.test(r.joinedAt.trim())
+        ? r.joinedAt.trim()
+        : undefined;
+    const leftAt =
+      typeof r.leftAt === 'string' && JOINED_AT_RE.test(r.leftAt.trim())
+        ? r.leftAt.trim()
+        : today;
+    const removedAt =
+      typeof r.removedAt === 'string' && !Number.isNaN(new Date(r.removedAt).getTime())
+        ? r.removedAt
+        : nowIso;
+    const bioRaw = typeof r.bio === 'string' ? r.bio.trim().slice(0, 300) : undefined;
+    seen.add(id);
+    out.push({
+      id,
+      nickname,
+      role: roleRaw as RoleValue,
+      isSub: Boolean(r.isSub) || roleRaw === 'sub',
+      ...(r.isCaptain ? { isCaptain: true } : {}),
+      ...(bioRaw ? { bio: bioRaw } : {}),
+      ...(joinedAt ? { joinedAt } : {}),
+      leftAt,
+      removedAt,
+    });
+  }
+  out.sort((a, b) => new Date(b.removedAt).getTime() - new Date(a.removedAt).getTime());
+  return out;
 }
 
 function sanitizeRosterEntries(raw: unknown): RosterPlayerEntry[] {
@@ -487,6 +571,7 @@ function createEmptyStore(): SyncStore {
   return {
     lastUpdateId: 0,
     roster: [],
+    formerPlayers: [],
     playerLinks: {},
     lobbies: {},
     playerTiers: {},
@@ -967,12 +1052,15 @@ function parseSyncStoreObject(
       }
     }
 
+    const parsedFormerPlayers = sanitizeFormerPlayers(parsed.formerPlayers);
+
     return {
       lastUpdateId:
         typeof parsed.lastUpdateId === 'number' && Number.isFinite(parsed.lastUpdateId)
           ? parsed.lastUpdateId
           : 0,
       roster: parsedRoster,
+      formerPlayers: parsedFormerPlayers,
       playerLinks,
       lobbies,
       playerTiers,
@@ -1038,6 +1126,21 @@ async function hydrateSyncStoreFromRedis(): Promise<boolean> {
         syncStore.lastUpdateId = Math.max(syncStore.lastUpdateId, remote.lastUpdateId);
         if (remote.roster && remote.roster.length > 0 && (!syncStore.roster || syncStore.roster.length === 0)) {
           syncStore.roster = remote.roster;
+        }
+        if (remote.formerPlayers && remote.formerPlayers.length > 0) {
+          const mergedFormer = new Map<string, FormerPlayerEntry>();
+          for (const entry of remote.formerPlayers) {
+            mergedFormer.set(entry.id, entry);
+          }
+          for (const localEntry of syncStore.formerPlayers || []) {
+            const existing = mergedFormer.get(localEntry.id);
+            if (!existing || new Date(localEntry.removedAt).getTime() >= new Date(existing.removedAt).getTime()) {
+              mergedFormer.set(localEntry.id, localEntry);
+            }
+          }
+          syncStore.formerPlayers = Array.from(mergedFormer.values()).sort(
+            (a, b) => new Date(b.removedAt).getTime() - new Date(a.removedAt).getTime()
+          );
         }
         syncStore.playerLinks = { ...remote.playerLinks, ...syncStore.playerLinks };
         syncStore.lobbies = { ...remote.lobbies, ...syncStore.lobbies };
@@ -1178,6 +1281,11 @@ function pruneStore(): void {
     for (const k of matchKeys.slice(0, matchKeys.length - MAX_MATCHES)) {
       delete syncStore.matches[k];
     }
+  }
+  if (Array.isArray(syncStore.formerPlayers) && syncStore.formerPlayers.length > MAX_FORMER_PLAYERS) {
+    syncStore.formerPlayers = [...syncStore.formerPlayers]
+      .sort((a, b) => new Date(b.removedAt).getTime() - new Date(a.removedAt).getTime())
+      .slice(0, MAX_FORMER_PLAYERS);
   }
 }
 
@@ -3467,6 +3575,7 @@ async function createServer() {
     res.json({
       ok: true,
       roster: getActiveRosterEntries(),
+      formerPlayers: getFormerPlayers(),
       custom: Array.isArray(syncStore.roster) && syncStore.roster.length > 0,
     });
   });
@@ -3536,6 +3645,9 @@ async function createServer() {
       next.push(entry);
     }
     syncStore.roster = next;
+    if (Array.isArray(syncStore.formerPlayers) && syncStore.formerPlayers.length > 0) {
+      syncStore.formerPlayers = syncStore.formerPlayers.filter((fp) => fp.id !== id);
+    }
 
     // Keep linked player nickname/role synchronized in bot
     for (const link of Object.values(syncStore.playerLinks)) {
@@ -3547,7 +3659,12 @@ async function createServer() {
     }
 
     persistNow();
-    res.json({ ok: true, player: entry, roster: getActiveRosterEntries() });
+    res.json({
+      ok: true,
+      player: entry,
+      roster: getActiveRosterEntries(),
+      formerPlayers: getFormerPlayers(),
+    });
   });
 
   app.delete('/api/roster/:playerId', async (req, res) => {
@@ -3570,7 +3687,8 @@ async function createServer() {
 
     const playerId = typeof req.params.playerId === 'string' ? req.params.playerId.trim().toLowerCase() : '';
     const current = getActiveRosterEntries();
-    if (!current.some((p) => p.id === playerId)) {
+    const removedPlayer = current.find((p) => p.id === playerId);
+    if (!removedPlayer) {
       res.status(404).json({ ok: false, message: 'Игрок не найден в составе' });
       return;
     }
@@ -3581,6 +3699,25 @@ async function createServer() {
 
     syncStore.roster = current.filter((p) => p.id !== playerId);
     delete syncStore.playerTiers[playerId];
+
+    // Record deleted player in team player history
+    const nowIso = new Date().toISOString();
+    const formerEntry: FormerPlayerEntry = {
+      id: removedPlayer.id,
+      nickname: removedPlayer.nickname,
+      role: removedPlayer.role,
+      isSub: Boolean(removedPlayer.isSub),
+      ...(removedPlayer.isCaptain ? { isCaptain: true } : {}),
+      ...(removedPlayer.bio ? { bio: removedPlayer.bio } : {}),
+      ...(removedPlayer.joinedAt ? { joinedAt: removedPlayer.joinedAt } : {}),
+      leftAt: getTodayMoscowDate(),
+      removedAt: nowIso,
+    };
+    const existingHistory = Array.isArray(syncStore.formerPlayers) ? syncStore.formerPlayers : [];
+    syncStore.formerPlayers = [
+      formerEntry,
+      ...existingHistory.filter((fp) => fp.id !== playerId),
+    ].slice(0, MAX_FORMER_PLAYERS);
 
     // Remove playerLinks & invalidate sessions belonging to deleted player
     const removedKeys = new Set<string>();
@@ -3599,7 +3736,42 @@ async function createServer() {
     }
 
     persistNow();
-    res.json({ ok: true, roster: getActiveRosterEntries() });
+    res.json({
+      ok: true,
+      roster: getActiveRosterEntries(),
+      formerPlayers: getFormerPlayers(),
+    });
+  });
+
+  app.delete('/api/roster/history/:playerId', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ ok: false, message: 'Требуется вход через Google' });
+      return;
+    }
+    if (user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({ ok: false, message: 'Только администратор может изменять историю состава' });
+      return;
+    }
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+    const playerId = typeof req.params.playerId === 'string' ? req.params.playerId.trim().toLowerCase() : '';
+    if (!isSafePlayerId(playerId)) {
+      res.status(400).json({ ok: false, message: 'Некорректный ID игрока' });
+      return;
+    }
+    const prev = Array.isArray(syncStore.formerPlayers) ? syncStore.formerPlayers : [];
+    const next = prev.filter((fp) => fp.id !== playerId);
+    if (next.length !== prev.length) {
+      syncStore.formerPlayers = next;
+      persistNow();
+    }
+    res.json({ ok: true, formerPlayers: getFormerPlayers() });
   });
 
   app.get('/api/players/tiers', async (_req, res) => {
@@ -4025,6 +4197,7 @@ async function createServer() {
       exportedAt: new Date().toISOString(),
       data: {
         roster: getActiveRosterEntries(),
+        formerPlayers: getFormerPlayers(),
         playerTiers: syncStore.playerTiers,
         matches: syncStore.matches,
         teamDrafts: syncStore.teamDrafts,
@@ -4084,6 +4257,9 @@ async function createServer() {
       if (incoming.roster && incoming.roster.length > 0) {
         syncStore.roster = [...incoming.roster];
       }
+      if (Array.isArray((rawBackup.data as Partial<SyncStore>).formerPlayers)) {
+        syncStore.formerPlayers = [...(incoming.formerPlayers || [])];
+      }
       syncStore.playerTiers = { ...incoming.playerTiers };
       syncStore.matches = { ...incoming.matches };
       syncStore.teamDrafts = { ...incoming.teamDrafts };
@@ -4103,6 +4279,19 @@ async function createServer() {
           else merged.push(inc);
         }
         syncStore.roster = merged;
+      }
+      if (incoming.formerPlayers && incoming.formerPlayers.length > 0) {
+        const byId = new Map<string, FormerPlayerEntry>();
+        for (const cur of syncStore.formerPlayers || []) byId.set(cur.id, cur);
+        for (const inc of incoming.formerPlayers) {
+          const prev = byId.get(inc.id);
+          if (!prev || new Date(inc.removedAt).getTime() >= new Date(prev.removedAt).getTime()) {
+            byId.set(inc.id, inc);
+          }
+        }
+        syncStore.formerPlayers = Array.from(byId.values()).sort(
+          (a, b) => new Date(b.removedAt).getTime() - new Date(a.removedAt).getTime()
+        );
       }
       for (const [pid, t] of Object.entries(incoming.playerTiers)) {
         const cur = syncStore.playerTiers[pid];
@@ -4154,6 +4343,7 @@ async function createServer() {
       mode,
       counts: {
         roster: getActiveRosterEntries().length,
+        formerPlayers: getFormerPlayers().length,
         tiers: Object.keys(syncStore.playerTiers).length,
         matches: Object.keys(syncStore.matches).length,
         drafts: Object.keys(syncStore.teamDrafts).length,
@@ -4162,6 +4352,7 @@ async function createServer() {
       },
       data: {
         roster: getActiveRosterEntries(),
+        formerPlayers: getFormerPlayers(),
         playerTiers: syncStore.playerTiers,
         matches: Object.values(syncStore.matches).sort(
           (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime()

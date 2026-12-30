@@ -7,9 +7,11 @@ import {
   Calendar,
   Check,
   ChevronRight,
+  History,
   Lock,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   UserPlus,
@@ -17,7 +19,13 @@ import {
 } from 'lucide-react';
 import { CHAMPIONS, getChampion } from '../data/champions';
 import { computePlayerStats } from '../lib/stats';
-import type { LaneRole, MatchResultRecord, PlayerProfile, TierKey } from '../types';
+import type {
+  FormerPlayerEntry,
+  LaneRole,
+  MatchResultRecord,
+  PlayerProfile,
+  TierKey,
+} from '../types';
 import { ROLE_LABELS, ROLE_SHORT, TIER_META, TIER_ORDER } from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
@@ -25,12 +33,14 @@ import { CaptainBadge, RoleIcon } from './RoleIcon';
 
 interface RosterViewProps {
   players: PlayerProfile[];
+  formerPlayers?: FormerPlayerEntry[];
   matches: MatchResultRecord[];
   selectedPlayerId: string | null;
   onSelectPlayer: (id: string | null) => void;
   onUpdatePlayer: (player: PlayerProfile) => void;
   onAddPlayer: (player: PlayerProfile) => void;
   onDeletePlayer: (playerId: string) => void;
+  onRemoveFormerPlayer?: (playerId: string) => void;
   onUsePlayerInDraft: (playerId: string) => void;
   isAdmin: boolean;
   editablePlayerId: string | null;
@@ -98,12 +108,14 @@ function slugifyPlayerId(raw: string): string {
 
 export function RosterView({
   players,
+  formerPlayers = [],
   matches,
   selectedPlayerId,
   onSelectPlayer,
   onUpdatePlayer,
   onAddPlayer,
   onDeletePlayer,
+  onRemoveFormerPlayer,
   onUsePlayerInDraft,
   isAdmin,
   editablePlayerId,
@@ -121,6 +133,8 @@ export function RosterView({
   const [editingJoinedAt, setEditingJoinedAt] = useState(false);
   const [joinedAtDraft, setJoinedAtDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteConfirmNick, setDeleteConfirmNick] = useState('');
+  const [confirmRemoveHistoryId, setConfirmRemoveHistoryId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [newNick, setNewNick] = useState('');
   const [newId, setNewId] = useState('');
@@ -144,6 +158,14 @@ export function RosterView({
     }
     return map;
   }, [players, matches]);
+
+  const formerStatsMap = useMemo(() => {
+    const map: Record<string, ReturnType<typeof computePlayerStats>> = {};
+    for (const fp of formerPlayers) {
+      map[fp.id] = computePlayerStats(fp.id, matches);
+    }
+    return map;
+  }, [formerPlayers, matches]);
 
   const activeStats = activePlayer ? playerStatsMap[activePlayer.id] || null : null;
 
@@ -534,40 +556,132 @@ export function RosterView({
                 </button>
               </div>
 
-              {players.length > 1 &&
-                (confirmDeleteId === activePlayer.id ? (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-mono text-rose-300">Удалить?</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onDeletePlayer(activePlayer.id);
-                        setConfirmDeleteId(null);
-                      }}
-                      className="h-7 px-2.5 text-[10px] font-mono font-bold uppercase tracking-[0.06em] bg-rose-500 hover:bg-rose-400 text-white rounded-[2px] transition-colors"
-                    >
-                      Да
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="h-7 px-2 text-[10px] font-mono uppercase tracking-[0.06em] text-[#8E95A0] bg-[#15181C] border border-[#2E333B] hover:text-white rounded-[2px] transition-colors"
-                    >
-                      Отмена
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(activePlayer.id)}
-                    className="h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-rose-300 bg-[#15181C] border border-rose-500/30 hover:bg-rose-950/40 hover:border-rose-400 rounded-[2px] transition-colors"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Удалить</span>
-                  </button>
-                ))}
+              {players.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteConfirmNick('');
+                    setConfirmDeleteId(activePlayer.id);
+                  }}
+                  className="h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-rose-300 bg-[#15181C] border border-rose-500/30 hover:bg-rose-950/40 hover:border-rose-400 rounded-[2px] transition-colors"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Удалить</span>
+                </button>
+              )}
             </div>
           )}
+
+          {/* Delete player confirmation modal (requires typing nickname) */}
+          {isAdmin && confirmDeleteId === activePlayer.id && (() => {
+            const matchesNick =
+              deleteConfirmNick.trim().toLowerCase() === activePlayer.nickname.trim().toLowerCase();
+            const closeDelete = () => {
+              setConfirmDeleteId(null);
+              setDeleteConfirmNick('');
+            };
+            return (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80"
+                role="dialog"
+                aria-modal="true"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) closeDelete();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') closeDelete();
+                }}
+              >
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!matchesNick) return;
+                    onDeletePlayer(activePlayer.id);
+                    closeDelete();
+                  }}
+                  className="w-full max-w-[420px] bg-[#131619] border border-rose-500/40 rounded-[2px] overflow-hidden shadow-2xl"
+                >
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-[#262A30] bg-[#111315]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+                      <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-[#ECEFF2] truncate">
+                        Удаление игрока
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={closeDelete}
+                      aria-label="Закрыть"
+                      className="w-7 h-7 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-white hover:bg-[#1A1D21]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="p-4 space-y-3.5">
+                    <div className="flex items-center gap-3 p-3 bg-[#111315] border border-[#262A30] rounded-[2px]">
+                      <PlayerAvatar
+                        playerId={activePlayer.id}
+                        nickname={activePlayer.nickname}
+                        role={activePlayer.role}
+                        isCaptain={activePlayer.isCaptain}
+                        className="w-10 h-10 rounded-[2px] shrink-0"
+                        crownClassName="w-3 h-3 p-[1.5px]"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-display text-base font-bold text-[#ECEFF2] truncate">
+                          {activePlayer.nickname}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#8E95A0]">
+                          {ROLE_LABELS[activePlayer.role]} · {activePlayer.isSub ? 'Запас' : 'Основа'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-[#CFD4DC] leading-relaxed">
+                      Игрок будет удалён из активного состава и Telegram-бота и перенесён в{' '}
+                      <span className="text-[#ECEFF2] font-medium">историю игроков команды</span>. Статистика прошлых матчей сохранится.
+                    </p>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-[11px] text-[#8E95A0]">
+                        Для подтверждения введите ник:{' '}
+                        <strong className="text-[#ECEFF2] font-mono select-all">
+                          {activePlayer.nickname}
+                        </strong>
+                      </span>
+                      <input
+                        autoFocus
+                        type="text"
+                        value={deleteConfirmNick}
+                        onChange={(e) => setDeleteConfirmNick(e.target.value)}
+                        placeholder={activePlayer.nickname}
+                        autoComplete="off"
+                        className="w-full h-9 px-3 text-sm bg-[#111315] border border-[#262A30] focus:border-rose-400 focus:outline-none text-[#ECEFF2] placeholder:text-[#4C535D] rounded-[2px]"
+                      />
+                    </label>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#262A30]">
+                      <button
+                        type="button"
+                        onClick={closeDelete}
+                        className="h-9 px-3.5 text-xs font-medium text-[#8E95A0] hover:text-white bg-[#15181C] border border-[#262A30] rounded-[2px]"
+                      >
+                        Отмена
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!matchesNick}
+                        className="h-9 px-4 text-xs font-bold uppercase tracking-[0.06em] text-white bg-rose-500 hover:bg-rose-400 disabled:opacity-35 disabled:cursor-not-allowed rounded-[2px] transition-colors"
+                      >
+                        Удалить игрока
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            );
+          })()}
 
           {/* Profile underline tabs */}
           <div className="flex items-center gap-6 px-4 sm:px-5 border-t border-[#262A30] bg-[#131619]">
@@ -1151,6 +1265,138 @@ export function RosterView({
                 onOpen={() => onSelectPlayer(player.id)}
               />
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Former players history */}
+      {formerPlayers.length > 0 && (
+        <section className="space-y-2 pt-2">
+          <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.1em] text-[#8E95A0]">
+            <History className="w-3.5 h-3.5 text-[#5F6670]" />
+            <span>История игроков</span>
+          </div>
+
+          <div className="border border-[#262A30] bg-[#131619] rounded-[2px] divide-y divide-[#1E2227]">
+            {formerPlayers.map((fp) => {
+              const roleColor = ROLE_FRAME_COLORS[fp.role] || ROLE_FRAME_COLORS.sub;
+              const stats = formerStatsMap[fp.id];
+              const hasGames = Boolean(stats && stats.games > 0);
+              const joinedFmt = formatJoinedDate(fp.joinedAt);
+              const leftFmt = formatJoinedDate(fp.leftAt);
+              const alreadyActive = players.some((p) => p.id === fp.id);
+              const confirmingRemove = confirmRemoveHistoryId === fp.id;
+
+              return (
+                <div
+                  key={fp.id}
+                  className="px-3 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="opacity-70 shrink-0">
+                      <PlayerAvatar
+                        playerId={fp.id}
+                        nickname={fp.nickname}
+                        role={fp.role}
+                        isCaptain={fp.isCaptain}
+                        className="w-9 h-9 rounded-[2px]"
+                        crownClassName="w-3 h-3 p-[1.5px]"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-display text-sm sm:text-base font-bold text-[#CFD4DC] truncate leading-tight">
+                          {fp.nickname}
+                        </span>
+                        {fp.isCaptain && <CaptainBadge />}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-mono mt-0.5 text-[#6F7782]">
+                        <RoleIcon role={fp.role} className="w-3 h-3 shrink-0" />
+                        <span style={{ color: roleColor }} className="font-semibold opacity-85">
+                          {fp.role === 'sub' ? 'SUB' : ROLE_SHORT[fp.role]}
+                        </span>
+                        <span className="text-[#262A30]">·</span>
+                        <span>
+                          {joinedFmt && leftFmt
+                            ? `${joinedFmt} — ${leftFmt}`
+                            : leftFmt
+                              ? `в команде до ${leftFmt}`
+                              : 'бывший игрок'}
+                        </span>
+                        {hasGames && stats && (
+                          <>
+                            <span className="text-[#262A30]">·</span>
+                            <span className="text-[#8E95A0] tabular-nums">
+                              {stats.wins}W/{stats.losses}L · KDA {stats.kda.toFixed(2)}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {isAdmin && (
+                    <div className="flex items-center justify-end gap-1.5 shrink-0">
+                      {!alreadyActive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAddPlayer({
+                              id: fp.id,
+                              nickname: fp.nickname,
+                              role: fp.role,
+                              isSub: fp.isSub,
+                              isCaptain: fp.isCaptain,
+                              bio: fp.bio || '',
+                              joinedAt: fp.joinedAt,
+                              tiers: { S: [], A: [], B: [], C: [], D: [] },
+                              updatedAt: new Date().toISOString(),
+                            });
+                          }}
+                          title="Вернуть игрока в состав"
+                          className="h-7 px-2.5 inline-flex items-center gap-1 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#C6F02B] bg-[#111315] border border-[#C6F02B]/30 hover:bg-[#C6F02B]/10 hover:border-[#C6F02B]/60 rounded-[2px] transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Вернуть</span>
+                        </button>
+                      )}
+                      {onRemoveFormerPlayer &&
+                        (confirmingRemove ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRemoveFormerPlayer(fp.id);
+                                setConfirmRemoveHistoryId(null);
+                              }}
+                              className="h-7 px-2 text-[10px] font-mono font-bold uppercase bg-rose-500 hover:bg-rose-400 text-white rounded-[2px]"
+                            >
+                              Да
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRemoveHistoryId(null)}
+                              className="h-7 px-2 text-[10px] font-mono uppercase text-[#8E95A0] bg-[#111315] border border-[#262A30] hover:text-white rounded-[2px]"
+                            >
+                              Нет
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveHistoryId(fp.id)}
+                            title="Убрать запись из истории"
+                            aria-label="Убрать запись из истории"
+                            className="h-7 w-7 inline-flex items-center justify-center text-[#6F7782] hover:text-rose-400 bg-[#111315] border border-[#262A30] hover:border-rose-500/40 rounded-[2px] transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

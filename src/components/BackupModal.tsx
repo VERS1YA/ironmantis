@@ -17,10 +17,17 @@ import {
   type ServerPlayerTiers,
   type ServerRosterPlayer,
 } from '../lib/telegram';
-import type { DraftPreset, EventInfo, MatchResultRecord, PlayerProfile } from '../types';
+import type {
+  DraftPreset,
+  EventInfo,
+  FormerPlayerEntry,
+  MatchResultRecord,
+  PlayerProfile,
+} from '../types';
 
 export interface RestoredBackupData {
   roster?: ServerRosterPlayer[];
+  formerPlayers?: FormerPlayerEntry[];
   playerTiers: Record<string, ServerPlayerTiers>;
   matches: MatchResultRecord[];
   teamDrafts: DraftPreset[];
@@ -31,6 +38,7 @@ interface BackupModalProps {
   open: boolean;
   onClose: () => void;
   players: PlayerProfile[];
+  formerPlayers?: FormerPlayerEntry[];
   matches: MatchResultRecord[];
   drafts: DraftPreset[];
   event: EventInfo;
@@ -94,6 +102,7 @@ function countBackupItems(payload: AdminBackupPayload): AdminBackupCounts {
   const d = payload.data;
   return {
     roster: Array.isArray(d.roster) ? d.roster.length : 0,
+    formerPlayers: Array.isArray(d.formerPlayers) ? d.formerPlayers.length : 0,
     tiers: isPlainRecord(d.playerTiers) ? Object.keys(d.playerTiers).length : 0,
     matches: isPlainRecord(d.matches) ? Object.keys(d.matches).length : 0,
     drafts: isPlainRecord(d.teamDrafts) ? Object.keys(d.teamDrafts).length : 0,
@@ -130,6 +139,7 @@ export function BackupModal({
   open,
   onClose,
   players,
+  formerPlayers = [],
   matches,
   drafts,
   event,
@@ -230,11 +240,28 @@ export function BackupModal({
         }
       }
 
+      const formerById = new Map<string, FormerPlayerEntry>();
+      for (const fp of Array.isArray(res.backup.data.formerPlayers) ? res.backup.data.formerPlayers : []) {
+        if (fp?.id) {
+          formerById.set(fp.id, {
+            ...fp,
+            role: fp.role === 'flex' ? 'sub' : fp.role,
+          });
+        }
+      }
+      for (const fp of formerPlayers) {
+        if (!formerById.has(fp.id)) formerById.set(fp.id, fp);
+      }
+
       const mergedPayload: AdminBackupPayload = {
         ...res.backup,
         data: {
           ...res.backup.data,
           roster: Array.from(rosterById.values()),
+          formerPlayers: Array.from(formerById.values()).map((fp) => ({
+            ...fp,
+            role: fp.role,
+          })),
           playerTiers: mergedTiers,
           scheduleEvent: res.backup.data.scheduleEvent || (event?.title?.trim() ? event : null),
         },

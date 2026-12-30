@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
   Edit3,
+  History,
   Loader2,
   Plus,
   RotateCcw,
@@ -1027,28 +1029,38 @@ export function MatchesView({
         </div>
 
         {/* Sub-navigation: Matches vs Champion Analytics */}
-        <div className="flex items-center justify-center gap-5 sm:gap-10 border-b border-[#262A30]">
+        <div className="flex items-center justify-center gap-4 sm:gap-10 border-b border-[#262A30]">
           <button
             type="button"
             onClick={() => setSectionTab('matches')}
-            className={`py-3 text-[10px] sm:text-[11px] font-mono font-semibold uppercase tracking-[0.04em] sm:tracking-[0.08em] leading-none border-b-2 -mb-px whitespace-nowrap shrink-0 text-center transition-colors ${
+            className={`py-3.5 inline-flex items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-mono font-semibold uppercase tracking-[0.02em] sm:tracking-[0.06em] leading-none border-b-2 -mb-px whitespace-nowrap shrink-0 text-center transition-colors ${
               sectionTab === 'matches'
                 ? 'border-[#C6F02B] text-[#ECEFF2]'
                 : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
             }`}
           >
-            История матчей
+            <History
+              className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                sectionTab === 'matches' ? 'text-[#C6F02B]' : 'text-[#5F6670]'
+              }`}
+            />
+            <span>История матчей</span>
           </button>
           <button
             type="button"
             onClick={() => setSectionTab('champions')}
-            className={`py-3 text-[10px] sm:text-[11px] font-mono font-semibold uppercase tracking-[0.04em] sm:tracking-[0.08em] leading-none border-b-2 -mb-px whitespace-nowrap shrink-0 text-center transition-colors ${
+            className={`py-3.5 inline-flex items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-mono font-semibold uppercase tracking-[0.02em] sm:tracking-[0.06em] leading-none border-b-2 -mb-px whitespace-nowrap shrink-0 text-center transition-colors ${
               sectionTab === 'champions'
                 ? 'border-[#C6F02B] text-[#ECEFF2]'
                 : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
             }`}
           >
-            Статистика чемпионов
+            <BarChart3
+              className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                sectionTab === 'champions' ? 'text-[#C6F02B]' : 'text-[#5F6670]'
+              }`}
+            />
+            <span>Статистика чемпионов</span>
           </button>
         </div>
       </div>

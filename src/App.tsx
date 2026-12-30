@@ -51,6 +51,7 @@ import {
 } from './lib/storage';
 import {
   deleteMatchResultApi,
+  deleteServerFormerPlayer,
   deleteServerRosterPlayer,
   deleteTeamDraft,
   fetchMatchResults,
@@ -75,6 +76,7 @@ import {
 import type {
   DraftPreset,
   EventInfo,
+  FormerPlayerEntry,
   LobbyRole,
   LobbyRsvp,
   MatchLobby,
@@ -122,6 +124,16 @@ function AppShell() {
 
   const [event, setEvent] = useState<EventInfo>(() => localStore.getEvent());
   const [players, setPlayers] = useState<PlayerProfile[]>(() => localStore.getPlayers());
+  const [formerPlayers, setFormerPlayers] = useState<FormerPlayerEntry[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('iron_mantis_former_players');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as FormerPlayerEntry[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [matches, setMatches] = useState<MatchResultRecord[]>([]);
   const [lobbies, setLobbies] = useState<MatchLobby[]>(() => localStore.getLobbies());
   const [drafts, setDrafts] = useState<DraftPreset[]>([]);
@@ -336,6 +348,18 @@ function AppShell() {
     });
     Promise.all([fetchSharedPlayers(), fetchServerPlayerTiers(), fetchServerRoster()]).then(
       ([shared, tiers, serverRoster]) => {
+        if (serverRoster && Array.isArray(serverRoster.formerPlayers)) {
+          const normalizedFormer: FormerPlayerEntry[] = serverRoster.formerPlayers.map((fp) => ({
+            ...fp,
+            role: fp.role === 'flex' ? 'sub' : fp.role,
+          }));
+          setFormerPlayers(normalizedFormer);
+          try {
+            window.localStorage.setItem('iron_mantis_former_players', JSON.stringify(normalizedFormer));
+          } catch {
+            // storage unavailable
+          }
+        }
         let base = shared && shared.length > 0 ? shared : localStore.getPlayers();
         if ((!shared || shared.length === 0) && serverRoster?.custom && serverRoster.roster.length > 0) {
           base = serverRoster.roster.map((rp) => ({
@@ -626,6 +650,15 @@ function AppShell() {
       setPlayers(nextPlayers);
       localStore.setPlayers(nextPlayers);
 
+      if (Array.isArray(data.formerPlayers)) {
+        setFormerPlayers(data.formerPlayers);
+        try {
+          window.localStorage.setItem('iron_mantis_former_players', JSON.stringify(data.formerPlayers));
+        } catch {
+          // storage unavailable
+        }
+      }
+
       setMatches(data.matches);
       setDrafts(data.teamDrafts);
       localStore.setDrafts(data.teamDrafts);
@@ -781,6 +814,15 @@ function AppShell() {
       const next = [...players, player];
       setPlayers(next);
       localStore.setPlayers(next);
+      setFormerPlayers((prev) => {
+        const filtered = prev.filter((fp) => fp.id !== player.id);
+        try {
+          window.localStorage.setItem('iron_mantis_former_players', JSON.stringify(filtered));
+        } catch {
+          // storage unavailable
+        }
+        return filtered;
+      });
       setSelectedPlayerId(player.id);
 
       saveSharedPlayerToCloud(user.uid, player).catch((e) => {
@@ -801,6 +843,17 @@ function AppShell() {
           setRosterSaveError(
             `Игрок добавлен на сайт, но бот не обновлён: ${res.message || 'ошибка сервера'}`
           );
+        } else if (Array.isArray(res.formerPlayers)) {
+          const synced: FormerPlayerEntry[] = res.formerPlayers.map((fp) => ({
+            ...fp,
+            role: fp.role === 'flex' ? 'sub' : fp.role,
+          }));
+          setFormerPlayers(synced);
+          try {
+            window.localStorage.setItem('iron_mantis_former_players', JSON.stringify(synced));
+          } catch {
+            // storage unavailable
+          }
         }
       });
     },
@@ -811,11 +864,36 @@ function AppShell() {
     (playerId: string) => {
       if (!isAdminUser(user) || !user) return;
       if (players.length <= 1) return;
+      const removed = players.find((p) => p.id === playerId);
       setRosterSaveError(null);
       const next = players.filter((p) => p.id !== playerId);
       setPlayers(next);
       localStore.setPlayers(next);
       if (selectedPlayerId === playerId) setSelectedPlayerId(null);
+
+      if (removed) {
+        const nowIso = new Date().toISOString();
+        const optimistic: FormerPlayerEntry = {
+          id: removed.id,
+          nickname: removed.nickname,
+          role: removed.role,
+          isSub: Boolean(removed.isSub),
+          ...(removed.isCaptain ? { isCaptain: true } : {}),
+          ...(removed.bio ? { bio: removed.bio } : {}),
+          ...(removed.joinedAt ? { joinedAt: removed.joinedAt } : {}),
+          leftAt: nowIso.slice(0, 10),
+          removedAt: nowIso,
+        };
+        setFormerPlayers((prev) => {
+          const updated = [optimistic, ...prev.filter((fp) => fp.id !== playerId)];
+          try {
+            window.localStorage.setItem('iron_mantis_former_players', JSON.stringify(updated));
+          } catch {
+            // storage unavailable
+          }
+          return updated;
+        });
+      }
 
       deleteSharedPlayerFromCloud(playerId).catch((e) => {
         console.error(e);
@@ -827,10 +905,54 @@ function AppShell() {
           setRosterSaveError(
             `Игрок удалён с сайта, но бот не обновлён: ${res.message || 'ошибка сервера'}`
           );
+        } else if (Array.isArray(res.formerPlayers)) {
+          const synced: FormerPlayerEntry[] = res.formerPlayers.map((fp) => ({
+            ...fp,
+            role: fp.role === 'flex' ? 'sub' : fp.role,
+          }));
+          setFormerPlayers(synced);
+          try {
+            window.localStorage.setItem('iron_mantis_former_players', JSON.stringify(synced));
+          } catch {
+            // storage unavailable
+          }
         }
       });
     },
     [players, user, selectedPlayerId]
+  );
+
+  const handleRemoveFormerPlayer = useCallback(
+    (playerId: string) => {
+      if (!isAdminUser(user) || !user) return;
+      setRosterSaveError(null);
+      setFormerPlayers((prev) => {
+        const updated = prev.filter((fp) => fp.id !== playerId);
+        try {
+          window.localStorage.setItem('iron_mantis_former_players', JSON.stringify(updated));
+        } catch {
+          // storage unavailable
+        }
+        return updated;
+      });
+      void deleteServerFormerPlayer(playerId).then((res) => {
+        if (!res.ok) {
+          setRosterSaveError(res.message || 'Не удалось убрать запись из истории на сервере');
+        } else if (Array.isArray(res.formerPlayers)) {
+          const synced: FormerPlayerEntry[] = res.formerPlayers.map((fp) => ({
+            ...fp,
+            role: fp.role === 'flex' ? 'sub' : fp.role,
+          }));
+          setFormerPlayers(synced);
+          try {
+            window.localStorage.setItem('iron_mantis_former_players', JSON.stringify(synced));
+          } catch {
+            // storage unavailable
+          }
+        }
+      });
+    },
+    [user]
   );
 
   const handleSavePreset = useCallback(
@@ -1159,6 +1281,7 @@ function AppShell() {
         open={backupModalOpen && isAdmin}
         onClose={() => setBackupModalOpen(false)}
         players={players}
+        formerPlayers={formerPlayers}
         matches={matches}
         drafts={drafts}
         event={event}
@@ -1212,6 +1335,7 @@ function AppShell() {
           {activeTab === 'roster' && (
             <RosterView
               players={players}
+              formerPlayers={formerPlayers}
               matches={matches}
               selectedPlayerId={selectedPlayerId}
               onSelectPlayer={(id) => {
@@ -1221,6 +1345,7 @@ function AppShell() {
               onUpdatePlayer={handleUpdatePlayer}
               onAddPlayer={handleAddPlayer}
               onDeletePlayer={handleDeletePlayer}
+              onRemoveFormerPlayer={handleRemoveFormerPlayer}
               onUsePlayerInDraft={() => handleNavigate('draft')}
               isAdmin={isAdmin}
               editablePlayerId={editablePlayerId}

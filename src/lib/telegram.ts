@@ -620,8 +620,21 @@ export interface ServerRosterPlayer {
   joinedAt?: string;
 }
 
+export interface ServerFormerPlayer {
+  id: string;
+  nickname: string;
+  role: LobbyRole;
+  isSub: boolean;
+  isCaptain?: boolean;
+  bio?: string;
+  joinedAt?: string;
+  leftAt: string;
+  removedAt: string;
+}
+
 export async function fetchServerRoster(): Promise<{
   roster: ServerRosterPlayer[];
+  formerPlayers: ServerFormerPlayer[];
   custom: boolean;
 } | null> {
   try {
@@ -630,10 +643,15 @@ export async function fetchServerRoster(): Promise<{
     const data = (await resp.json()) as {
       ok?: boolean;
       roster?: ServerRosterPlayer[];
+      formerPlayers?: ServerFormerPlayer[];
       custom?: boolean;
     };
     if (!data?.ok || !Array.isArray(data.roster)) return null;
-    return { roster: data.roster, custom: Boolean(data.custom) };
+    return {
+      roster: data.roster,
+      formerPlayers: Array.isArray(data.formerPlayers) ? data.formerPlayers : [],
+      custom: Boolean(data.custom),
+    };
   } catch {
     return null;
   }
@@ -641,7 +659,12 @@ export async function fetchServerRoster(): Promise<{
 
 export async function upsertServerRosterPlayer(
   player: ServerRosterPlayer
-): Promise<{ ok: boolean; roster?: ServerRosterPlayer[]; message?: string }> {
+): Promise<{
+  ok: boolean;
+  roster?: ServerRosterPlayer[];
+  formerPlayers?: ServerFormerPlayer[];
+  message?: string;
+}> {
   const user = auth.currentUser;
   if (!user) return { ok: false, message: 'Войдите через Google как администратор' };
   try {
@@ -657,12 +680,13 @@ export async function upsertServerRosterPlayer(
     const data = (await resp.json().catch(() => null)) as {
       ok?: boolean;
       roster?: ServerRosterPlayer[];
+      formerPlayers?: ServerFormerPlayer[];
       message?: string;
     } | null;
     if (!resp.ok || !data?.ok) {
       return { ok: false, message: data?.message || 'Не удалось обновить состав на сервере' };
     }
-    return { ok: true, roster: data.roster };
+    return { ok: true, roster: data.roster, formerPlayers: data.formerPlayers };
   } catch {
     return { ok: false, message: 'Сервер бота недоступен' };
   }
@@ -670,7 +694,12 @@ export async function upsertServerRosterPlayer(
 
 export async function deleteServerRosterPlayer(
   playerId: string
-): Promise<{ ok: boolean; roster?: ServerRosterPlayer[]; message?: string }> {
+): Promise<{
+  ok: boolean;
+  roster?: ServerRosterPlayer[];
+  formerPlayers?: ServerFormerPlayer[];
+  message?: string;
+}> {
   const user = auth.currentUser;
   if (!user) return { ok: false, message: 'Войдите через Google как администратор' };
   try {
@@ -682,12 +711,38 @@ export async function deleteServerRosterPlayer(
     const data = (await resp.json().catch(() => null)) as {
       ok?: boolean;
       roster?: ServerRosterPlayer[];
+      formerPlayers?: ServerFormerPlayer[];
       message?: string;
     } | null;
     if (!resp.ok || !data?.ok) {
       return { ok: false, message: data?.message || 'Не удалось удалить игрока на сервере' };
     }
-    return { ok: true, roster: data.roster };
+    return { ok: true, roster: data.roster, formerPlayers: data.formerPlayers };
+  } catch {
+    return { ok: false, message: 'Сервер бота недоступен' };
+  }
+}
+
+export async function deleteServerFormerPlayer(
+  playerId: string
+): Promise<{ ok: boolean; formerPlayers?: ServerFormerPlayer[]; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, message: 'Войдите через Google как администратор' };
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch(`/api/roster/history/${encodeURIComponent(playerId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    const data = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      formerPlayers?: ServerFormerPlayer[];
+      message?: string;
+    } | null;
+    if (!resp.ok || !data?.ok) {
+      return { ok: false, message: data?.message || 'Не удалось убрать запись из истории' };
+    }
+    return { ok: true, formerPlayers: data.formerPlayers };
   } catch {
     return { ok: false, message: 'Сервер бота недоступен' };
   }
@@ -695,6 +750,7 @@ export async function deleteServerRosterPlayer(
 
 export interface AdminBackupData {
   roster?: ServerRosterPlayer[];
+  formerPlayers?: ServerFormerPlayer[];
   playerTiers: Record<string, ServerPlayerTiers>;
   matches: Record<string, MatchResultRecord>;
   teamDrafts: Record<string, DraftPreset>;
@@ -712,6 +768,7 @@ export interface AdminBackupPayload {
 
 export interface AdminBackupCounts {
   roster?: number;
+  formerPlayers?: number;
   tiers: number;
   matches: number;
   drafts: number;
