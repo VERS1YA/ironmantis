@@ -19,7 +19,7 @@ import type {
   TeamSide,
 } from './src/types.ts';
 import { renderMatchCardPng } from './matchCardImage.ts';
-import { renderTierListPng } from './tierListImage.ts';
+import { getTierListCacheKey, renderTierListPng } from './tierListImage.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1997,13 +1997,16 @@ async function telegramApiCall(
   }
 }
 
+const tierCardFileIdCache = new Map<string, string>();
+const MAX_TIER_FILE_ID_CACHE = 60;
+
 async function sendTelegramPhoto(
   token: string,
   chatId: number | string,
   pngBuffer: Buffer,
   captionHtml: string,
   filename = 'tierlist.png'
-): Promise<{ ok: boolean; status: number; description?: string }> {
+): Promise<{ ok: boolean; status: number; description?: string; fileId?: string }> {
   try {
     const form = new FormData();
     const isLongCaption = captionHtml.length > 1000;
@@ -2028,14 +2031,37 @@ async function sendTelegramPhoto(
     const body = (await resp.json().catch(() => null)) as {
       ok?: boolean;
       description?: string;
+      result?: { photo?: Array<{ file_id?: string }> };
     } | null;
     if (!resp.ok || !body?.ok) {
       return { ok: false, status: resp.status, description: body?.description || '' };
     }
-    return { ok: true, status: resp.status };
+    const photos = body.result?.photo;
+    const fileId =
+      Array.isArray(photos) && photos.length > 0 ? photos[photos.length - 1]?.file_id : undefined;
+    return { ok: true, status: resp.status, fileId };
   } catch {
     return { ok: false, status: 0, description: 'network_error' };
   }
+}
+
+async function sendTelegramPhotoByFileId(
+  token: string,
+  chatId: number | string,
+  fileId: string,
+  captionHtml: string
+): Promise<{ ok: boolean; status: number; description?: string }> {
+  const isLongCaption = captionHtml.length > 1000;
+  const safeCaption = isLongCaption
+    ? captionHtml.replace(/<[^>]+>/g, '').slice(0, 1000)
+    : captionHtml;
+  const res = await telegramApiCall(token, 'sendPhoto', {
+    chat_id: chatId,
+    photo: fileId,
+    caption: safeCaption,
+    ...(isLongCaption ? {} : { parse_mode: 'HTML' }),
+  });
+  return { ok: res.ok, status: res.status, description: res.description };
 }
 
 async function isMemberOfTeamChat(
@@ -2124,20 +2150,31 @@ async function sendPlayerProfileCard(
     escapeHtml(statsText),
   ].join('\n');
 
-  await telegramApiCall(token, 'sendChatAction', {
+  const cardInput = {
+    playerId,
+    nickname: known?.nickname || defaultPlayer?.nickname || fallbackNickname || playerId,
+    role: defaultPlayer?.role || known?.role || fallbackRole || 'flex',
+    isSub: defaultPlayer?.isSub,
+    tiers,
+    updatedAt: overrideTiers?.updatedAt || defaultPlayer?.updatedAt,
+  };
+  const cacheKey = getTierListCacheKey(cardInput);
+  const cachedFileId = tierCardFileIdCache.get(cacheKey);
+
+  if (cachedFileId) {
+    const fastRes = await sendTelegramPhotoByFileId(token, chatId, cachedFileId, captionHtml);
+    if (fastRes.ok) return;
+    tierCardFileIdCache.delete(cacheKey);
+  }
+
+  // Do not block image rendering/upload on the typing indicator round-trip
+  void telegramApiCall(token, 'sendChatAction', {
     chat_id: chatId,
     action: 'upload_photo',
   });
 
   try {
-    const pngBuffer = await renderTierListPng({
-      playerId,
-      nickname: known?.nickname || defaultPlayer?.nickname || fallbackNickname || playerId,
-      role: defaultPlayer?.role || known?.role || fallbackRole || 'flex',
-      isSub: defaultPlayer?.isSub,
-      tiers,
-      updatedAt: overrideTiers?.updatedAt || defaultPlayer?.updatedAt,
-    });
+    const pngBuffer = await renderTierListPng(cardInput);
     const photoRes = await sendTelegramPhoto(
       token,
       chatId,
@@ -2145,6 +2182,13 @@ async function sendPlayerProfileCard(
       captionHtml,
       `${playerId}-profile.png`
     );
+    if (photoRes.ok && photoRes.fileId) {
+      if (tierCardFileIdCache.size >= MAX_TIER_FILE_ID_CACHE) {
+        const oldestKey = tierCardFileIdCache.keys().next().value;
+        if (oldestKey) tierCardFileIdCache.delete(oldestKey);
+      }
+      tierCardFileIdCache.set(cacheKey, photoRes.fileId);
+    }
     if (!photoRes.ok) {
       console.error('Failed to send profile photo:', photoRes.status, photoRes.description);
       await telegramApiCall(token, 'sendMessage', {
@@ -3878,6 +3922,26 @@ async function createServer() {
 
     syncStore.playerTiers[playerId] = next;
     persistNow();
+
+    // Pre-warm rendered PNG cache so the next /profile or /myprofile in team chat responds fast
+    const knownPlayer = getActiveRoster().find((p) => p.id === playerId);
+    const defaultPlayer = DEFAULT_PLAYERS.find((p) => p.id === playerId);
+    void renderTierListPng({
+      playerId,
+      nickname: knownPlayer?.nickname || defaultPlayer?.nickname || playerId,
+      role: defaultPlayer?.role || knownPlayer?.role || 'flex',
+      isSub: defaultPlayer?.isSub,
+      tiers: {
+        S: next.S,
+        A: next.A,
+        B: next.B,
+        C: next.C,
+        D: next.D,
+      },
+      updatedAt: next.updatedAt,
+    }).catch(() => {
+      // Non-fatal background cache warm-up
+    });
 
     res.json({ ok: true, playerId, tiers: next });
   });

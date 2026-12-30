@@ -115,12 +115,21 @@ function roundedMaskSvg(size: number, radius: number): Buffer {
   );
 }
 
+const portraitCache = new Map<string, Buffer>();
+const avatarCache = new Map<string, Buffer>();
+const tierCardPngCache = new Map<string, Buffer>();
+const MAX_TIER_CARD_CACHE = 60;
+
 async function buildChampionPortrait(
   champ: Champion | undefined,
   champId: string,
   size: number,
   radius: number
 ): Promise<Buffer> {
+  const cacheKey = `${champId}:${size}:${radius}`;
+  const cached = portraitCache.get(cacheKey);
+  if (cached) return cached;
+
   const mask = roundedMaskSvg(size, radius);
   const frameSvg = Buffer.from(
     `<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg"><rect x="0.5" y="0.5" width="${size - 1}" height="${size - 1}" rx="${radius}" ry="${radius}" fill="none" stroke="#262A30" stroke-width="1"/></svg>`
@@ -131,15 +140,17 @@ async function buildChampionPortrait(
     const fullPath = path.resolve(PUBLIC_DIR, cleanRel);
     if (fullPath.startsWith(PUBLIC_DIR + path.sep) && fs.existsSync(fullPath)) {
       try {
-        return await sharp(fullPath)
+        const buf = await sharp(fullPath)
           .resize(size, size, { fit: 'cover', position: 'center' })
           .ensureAlpha()
           .composite([
             { input: mask, blend: 'dest-in' },
             { input: frameSvg, blend: 'over' },
           ])
-          .png()
+          .png({ compressionLevel: 3 })
           .toBuffer();
+        portraitCache.set(cacheKey, buf);
+        return buf;
       } catch {
         // fallback below
       }
@@ -161,7 +172,7 @@ async function buildChampionPortrait(
     bold: true,
     fontSizePx: Math.round(size * 0.34),
   });
-  return sharp(base)
+  const buf = await sharp(base)
     .composite([
       {
         input: label.input,
@@ -169,11 +180,17 @@ async function buildChampionPortrait(
         top: Math.max(0, Math.round((size - label.height) / 2)),
       },
     ])
-    .png()
+    .png({ compressionLevel: 3 })
     .toBuffer();
+  portraitCache.set(cacheKey, buf);
+  return buf;
 }
 
 async function buildPlayerAvatar(role: string, size: number): Promise<Buffer> {
+  const cacheKey = `${role.toLowerCase()}:${size}`;
+  const cached = avatarCache.get(cacheKey);
+  if (cached) return cached;
+
   const radius = 2;
   const frameColor = ROLE_FRAME_COLOR[role.toLowerCase()] || ROLE_FRAME_COLOR.sub;
   const bgSvg = Buffer.from(
@@ -197,19 +214,26 @@ async function buildPlayerAvatar(role: string, size: number): Promise<Buffer> {
         .png()
         .toBuffer();
       const mask = roundedMaskSvg(size, radius);
-      return await sharp(bgBuf)
+      const buf = await sharp(bgBuf)
         .composite([
           { input: pengu, blend: 'over' },
           { input: mask, blend: 'dest-in' },
           { input: borderSvg, blend: 'over' },
         ])
-        .png()
+        .png({ compressionLevel: 3 })
         .toBuffer();
+      avatarCache.set(cacheKey, buf);
+      return buf;
     } catch {
       // return dark framed fallback
     }
   }
-  return sharp(bgBuf).composite([{ input: borderSvg, blend: 'over' }]).png().toBuffer();
+  const fallback = await sharp(bgBuf)
+    .composite([{ input: borderSvg, blend: 'over' }])
+    .png({ compressionLevel: 3 })
+    .toBuffer();
+  avatarCache.set(cacheKey, fallback);
+  return fallback;
 }
 
 export interface TierListCardInput {
@@ -219,6 +243,11 @@ export interface TierListCardInput {
   isSub?: boolean;
   tiers: TierListMap;
   updatedAt?: string;
+}
+
+export function getTierListCacheKey(input: TierListCardInput): string {
+  const tiersSig = TIER_ORDER.map((t) => `${t}:${(input.tiers[t] || []).join(',')}`).join(';');
+  return `${input.playerId}|${input.nickname}|${input.role}|${input.isSub ? 1 : 0}|${input.updatedAt || ''}|${tiersSig}`;
 }
 
 function cornerTicksSvg(x: number, y: number, w: number, h: number, tick = 14): string {
@@ -233,6 +262,10 @@ function cornerTicksSvg(x: number, y: number, w: number, h: number, tick = 14): 
 }
 
 export async function renderTierListPng(input: TierListCardInput): Promise<Buffer> {
+  const cacheKey = getTierListCacheKey(input);
+  const cachedPng = tierCardPngCache.get(cacheKey);
+  if (cachedPng) return cachedPng;
+
   const W = 1080;
   const PAD = 32;
   const INNER_W = W - PAD * 2; // 1016
@@ -421,18 +454,17 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
       continue;
     }
 
+    const rowPortraits = await Promise.all(
+      rl.ids.map((champId) => buildChampionPortrait(CHAMP_BY_ID.get(champId), champId, PORTRAIT_SZ, 2))
+    );
     for (let i = 0; i < rl.ids.length; i += 1) {
-      const champId = rl.ids[i];
-      const champ = CHAMP_BY_ID.get(champId);
       const col = i % COLS;
       const line = Math.floor(i / COLS);
       const tileX = gridStartX + col * (TILE_W + TILE_GAP);
       const tileY = rowY + ROW_PAD_Y + line * (TILE_H + TILE_GAP);
-
-      const portraitBuf = await buildChampionPortrait(champ, champId, PORTRAIT_SZ, 2);
       const portraitX = tileX + Math.round((TILE_W - PORTRAIT_SZ) / 2);
       composites.push({
-        input: portraitBuf,
+        input: rowPortraits[i],
         left: portraitX,
         top: tileY,
       });
@@ -467,5 +499,11 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
     });
   }
 
-  return sharp(baseSvg).composite(composites).png({ compressionLevel: 7 }).toBuffer();
+  const outBuf = await sharp(baseSvg).composite(composites).png({ compressionLevel: 3 }).toBuffer();
+  if (tierCardPngCache.size >= MAX_TIER_CARD_CACHE) {
+    const oldestKey = tierCardPngCache.keys().next().value;
+    if (oldestKey) tierCardPngCache.delete(oldestKey);
+  }
+  tierCardPngCache.set(cacheKey, outBuf);
+  return outBuf;
 }
