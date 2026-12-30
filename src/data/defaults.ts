@@ -57,11 +57,11 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     },
   },
   {
-    id: 'utakejgigotroll',
-    nickname: 'u take jg i go troll',
+    id: 'aphalin',
+    nickname: 'Aphalin',
     role: 'jungle',
     isSub: true,
-    bio: 'Лесник состава Iron Mantis.',
+    bio: 'Лесник запаса состава Iron Mantis.',
     tiers: {
       S: [],
       A: [],

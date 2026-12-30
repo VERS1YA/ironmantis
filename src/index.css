@@ -70,6 +70,99 @@
   background-size: 10px 1px, 1px 10px;
 }
 
+/* Smooth GPU-composited tab switch */
+@keyframes tabEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.tab-enter {
+  animation: tabEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Lightweight countdown digit micro-tick */
+@keyframes digitTick {
+  from {
+    opacity: 0.45;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.countdown-digit {
+  display: inline-block;
+  animation: digitTick 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Subtle slow diagonal sheen on Hero card (compositor-only transform) */
+@keyframes heroSheen {
+  0%,
+  100% {
+    transform: translate3d(-120%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  45% {
+    transform: translate3d(240%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.hero-sheen {
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 34%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(198, 240, 43, 0.045),
+    transparent
+  );
+  animation: heroSheen 10s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes livePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.hero-live-dot {
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+
+/* Subtle tactical grid pattern (0 network cost) */
+.tactical-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Contain heavy paint inside map canvas */
+.map-contain {
+  contain: layout paint style;
+}
+
 .tabular-nums,
 .font-mono {
   font-variant-numeric: tabular-nums;
@@ -78,6 +171,7 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

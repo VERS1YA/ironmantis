@@ -354,8 +354,15 @@ export async function fetchMatchResults(): Promise<MatchResultRecord[] | null> {
 }
 
 export async function saveMatchResultApi(
-  match: MatchResultRecord
-): Promise<{ ok: boolean; match?: MatchResultRecord; message?: string }> {
+  match: MatchResultRecord,
+  options?: { sendCardToTelegram?: boolean }
+): Promise<{
+  ok: boolean;
+  match?: MatchResultRecord;
+  message?: string;
+  cardSent?: boolean;
+  cardMessage?: string;
+}> {
   const user = auth.currentUser;
   if (!user) {
     return { ok: false, message: 'Войдите через Google как администратор' };
@@ -368,17 +375,83 @@ export async function saveMatchResultApi(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ match }),
+      body: JSON.stringify({
+        match,
+        ...(options?.sendCardToTelegram ? { sendCardToTelegram: true } : {}),
+      }),
     });
     const data = (await resp.json().catch(() => ({}))) as {
       ok?: boolean;
       match?: MatchResultRecord;
       message?: string;
+      cardSent?: boolean;
+      cardMessage?: string;
     };
     if (!resp.ok || !data.ok) {
       return { ok: false, message: data.message || 'Не удалось сохранить матч' };
     }
-    return { ok: true, match: data.match };
+    return {
+      ok: true,
+      match: data.match,
+      cardSent: data.cardSent,
+      cardMessage: data.cardMessage,
+    };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function downloadMatchCardPng(
+  matchId: string,
+  opponent?: string
+): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const resp = await fetch(`/api/matches/${encodeURIComponent(matchId)}/card`, {
+      cache: 'no-store',
+    });
+    if (!resp.ok) {
+      const data = (await resp.json().catch(() => ({}))) as { message?: string };
+      return { ok: false, message: data.message || 'Не удалось сформировать PNG' };
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const slug =
+      (opponent || 'match')
+        .toLowerCase()
+        .replace(/[^a-z0-9а-яё]+/gi, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || 'match';
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `iron-mantis-${slug}.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function sendMatchCardApi(
+  matchId: string
+): Promise<{ ok: boolean; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, message: 'Войдите через Google как администратор' };
+  }
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch(`/api/matches/${encodeURIComponent(matchId)}/send-card`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message || 'Не удалось отправить карточку в Telegram' };
+    }
+    return { ok: true, message: data.message || 'Карточка матча отправлена в чат команды' };
   } catch {
     return { ok: false, message: 'Сервер недоступен' };
   }
@@ -534,5 +607,187 @@ export async function sendTelegramNotification(
     return { ok: true, configured: true, messageId: data.messageId };
   } catch {
     return { ok: false, message: 'Сервер уведомлений недоступен' };
+  }
+}
+
+export interface ServerRosterPlayer {
+  id: string;
+  nickname: string;
+  role: LobbyRole;
+  isSub: boolean;
+  isCaptain?: boolean;
+  bio?: string;
+  joinedAt?: string;
+}
+
+export async function fetchServerRoster(): Promise<{
+  roster: ServerRosterPlayer[];
+  custom: boolean;
+} | null> {
+  try {
+    const resp = await fetch('/api/roster', { cache: 'no-store' });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      roster?: ServerRosterPlayer[];
+      custom?: boolean;
+    };
+    if (!data?.ok || !Array.isArray(data.roster)) return null;
+    return { roster: data.roster, custom: Boolean(data.custom) };
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertServerRosterPlayer(
+  player: ServerRosterPlayer
+): Promise<{ ok: boolean; roster?: ServerRosterPlayer[]; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, message: 'Войдите через Google как администратор' };
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/roster', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(player),
+    });
+    const data = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      roster?: ServerRosterPlayer[];
+      message?: string;
+    } | null;
+    if (!resp.ok || !data?.ok) {
+      return { ok: false, message: data?.message || 'Не удалось обновить состав на сервере' };
+    }
+    return { ok: true, roster: data.roster };
+  } catch {
+    return { ok: false, message: 'Сервер бота недоступен' };
+  }
+}
+
+export async function deleteServerRosterPlayer(
+  playerId: string
+): Promise<{ ok: boolean; roster?: ServerRosterPlayer[]; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, message: 'Войдите через Google как администратор' };
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch(`/api/roster/${encodeURIComponent(playerId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    const data = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      roster?: ServerRosterPlayer[];
+      message?: string;
+    } | null;
+    if (!resp.ok || !data?.ok) {
+      return { ok: false, message: data?.message || 'Не удалось удалить игрока на сервере' };
+    }
+    return { ok: true, roster: data.roster };
+  } catch {
+    return { ok: false, message: 'Сервер бота недоступен' };
+  }
+}
+
+export interface AdminBackupData {
+  roster?: ServerRosterPlayer[];
+  playerTiers: Record<string, ServerPlayerTiers>;
+  matches: Record<string, MatchResultRecord>;
+  teamDrafts: Record<string, DraftPreset>;
+  scheduleEvent: EventInfo | null;
+  playerLinks?: Record<string, TelegramPlayerLink>;
+  notifSubscribers?: Record<string, unknown>;
+}
+
+export interface AdminBackupPayload {
+  format: 'iron-mantis-backup';
+  version: number;
+  exportedAt: string;
+  data: AdminBackupData;
+}
+
+export interface AdminBackupCounts {
+  roster?: number;
+  tiers: number;
+  matches: number;
+  drafts: number;
+  schedule: boolean;
+  links: number;
+}
+
+export async function fetchAdminBackup(): Promise<{
+  ok: boolean;
+  backup?: AdminBackupPayload;
+  message?: string;
+}> {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, message: 'Войдите через Google как администратор' };
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/admin/backup', {
+      headers: { Authorization: `Bearer ${idToken}` },
+      cache: 'no-store',
+    });
+    const data = (await resp.json().catch(() => null)) as
+      | (AdminBackupPayload & { ok?: boolean; message?: string })
+      | null;
+    if (!resp.ok || !data || data.format !== 'iron-mantis-backup') {
+      return { ok: false, message: data?.message || 'Не удалось скачать бэкап' };
+    }
+    return { ok: true, backup: data };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function restoreAdminBackup(
+  backup: AdminBackupPayload,
+  mode: 'merge' | 'replace'
+): Promise<{
+  ok: boolean;
+  counts?: AdminBackupCounts;
+  data?: {
+    roster?: ServerRosterPlayer[];
+    playerTiers: Record<string, ServerPlayerTiers>;
+    matches: MatchResultRecord[];
+    teamDrafts: DraftPreset[];
+    scheduleEvent: EventInfo | null;
+  };
+  message?: string;
+}> {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, message: 'Войдите через Google как администратор' };
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/admin/restore', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ backup, mode }),
+    });
+    const data = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      counts?: AdminBackupCounts;
+      data?: {
+        roster?: ServerRosterPlayer[];
+        playerTiers: Record<string, ServerPlayerTiers>;
+        matches: MatchResultRecord[];
+        teamDrafts: DraftPreset[];
+        scheduleEvent: EventInfo | null;
+      };
+      message?: string;
+    } | null;
+    if (!resp.ok || !data?.ok) {
+      return { ok: false, message: data?.message || 'Не удалось восстановить бэкап' };
+    }
+    return { ok: true, counts: data.counts, data: data.data };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
   }
 }

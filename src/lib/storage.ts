@@ -88,19 +88,36 @@ function normalizePlayer(p: PlayerProfile): PlayerProfile {
   return p;
 }
 
-function ensureAllRosterPlayers(list: PlayerProfile[]): PlayerProfile[] {
-  const normalized = list.map(normalizePlayer);
-  const existingIds = new Set(normalized.map((p) => p.id));
-  for (const def of DEFAULT_PLAYERS) {
-    if (!existingIds.has(def.id)) {
-      normalized.push(def);
-    }
+const ROLE_SORT_ORDER: Record<string, number> = {
+  top: 0,
+  jungle: 1,
+  mid: 2,
+  adc: 3,
+  sup: 4,
+  sub: 5,
+};
+
+function sortRosterPlayers(list: PlayerProfile[]): PlayerProfile[] {
+  const defaultOrder = DEFAULT_PLAYERS.map((p) => p.id);
+  const seen = new Set<string>();
+  const normalized: PlayerProfile[] = [];
+  for (const raw of list) {
+    const p = normalizePlayer(raw);
+    if (!p.id || seen.has(p.id)) continue;
+    seen.add(p.id);
+    normalized.push(p);
   }
-  const order = DEFAULT_PLAYERS.map((p) => p.id);
   normalized.sort((a, b) => {
-    const ai = order.indexOf(a.id);
-    const bi = order.indexOf(b.id);
-    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+    if (Boolean(a.isSub) !== Boolean(b.isSub)) return a.isSub ? 1 : -1;
+    const ra = ROLE_SORT_ORDER[a.role] ?? 9;
+    const rb = ROLE_SORT_ORDER[b.role] ?? 9;
+    if (ra !== rb) return ra - rb;
+    const ia = defaultOrder.indexOf(a.id);
+    const ib = defaultOrder.indexOf(b.id);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.nickname.localeCompare(b.nickname, 'ru');
   });
   return normalized;
 }
@@ -110,7 +127,10 @@ export const localStore = {
   setEvent: (event: EventInfo) => writeLS(LS_KEYS.event, event),
   getMatch: (): MatchInfo => readLS(LS_KEYS.match, DEFAULT_MATCH),
   setMatch: (match: MatchInfo) => writeLS(LS_KEYS.match, match),
-  getPlayers: (): PlayerProfile[] => ensureAllRosterPlayers(readLS(LS_KEYS.players, DEFAULT_PLAYERS)),
+  getPlayers: (): PlayerProfile[] => {
+    const saved = readLS<PlayerProfile[]>(LS_KEYS.players, DEFAULT_PLAYERS);
+    return sortRosterPlayers(Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_PLAYERS);
+  },
   setPlayers: (players: PlayerProfile[]) => writeLS(LS_KEYS.players, players),
   getDrafts: (): DraftPreset[] => readLS(LS_KEYS.drafts, DEFAULT_DRAFTS),
   setDrafts: (drafts: DraftPreset[]) => writeLS(LS_KEYS.drafts, drafts),
@@ -196,8 +216,10 @@ export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
     const snap = await getDocs(q);
     if (snap.empty) return null;
 
+    const joinedAtRe = /^\d{4}-\d{2}-\d{2}$/;
     const loaded: PlayerProfile[] = snap.docs.map((docSnap) => {
       const d = docSnap.data();
+      const rawJoinedAt = typeof d.joinedAt === 'string' && joinedAtRe.test(d.joinedAt) ? d.joinedAt : undefined;
       return normalizePlayer({
         id: docSnap.id,
         nickname: String(d.nickname || docSnap.id),
@@ -205,6 +227,7 @@ export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
         isSub: Boolean(d.isSub),
         isCaptain: typeof d.isCaptain === 'boolean' ? d.isCaptain : undefined,
         bio: String(d.bio || ''),
+        joinedAt: rawJoinedAt,
         tiers: {
           S: Array.isArray(d.tierS) ? d.tierS.map(String) : [],
           A: Array.isArray(d.tierA) ? d.tierA.map(String) : [],
@@ -216,7 +239,7 @@ export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
       });
     });
 
-    return ensureAllRosterPlayers(loaded);
+    return sortRosterPlayers(loaded);
   } catch (error) {
     console.warn('Could not load shared players:', error);
     return null;
@@ -225,6 +248,10 @@ export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
 
 export async function saveSharedPlayerToCloud(uid: string, player: PlayerProfile): Promise<void> {
   const path = `players/${player.id}`;
+  const validJoinedAt =
+    typeof player.joinedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(player.joinedAt)
+      ? player.joinedAt
+      : undefined;
   try {
     await setDoc(doc(db, 'players', player.id), {
       ownerId: uid,
@@ -235,6 +262,7 @@ export async function saveSharedPlayerToCloud(uid: string, player: PlayerProfile
       isCaptain: Boolean(player.isCaptain),
       isPublic: true,
       bio: (player.bio || '').slice(0, 300),
+      ...(validJoinedAt ? { joinedAt: validJoinedAt } : {}),
       tierS: sanitizeArray(player.tiers.S, 24),
       tierA: sanitizeArray(player.tiers.A, 24),
       tierB: sanitizeArray(player.tiers.B, 24),
@@ -244,6 +272,15 @@ export async function saveSharedPlayerToCloud(uid: string, player: PlayerProfile
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteSharedPlayerFromCloud(playerId: string): Promise<void> {
+  const path = `players/${playerId}`;
+  try {
+    await deleteDoc(doc(db, 'players', playerId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

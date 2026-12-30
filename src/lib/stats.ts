@@ -122,3 +122,249 @@ export function formatPlayerStatsLines(stats: ComputedPlayerStats): string {
     `Урон башням за игру: ${formatNum(stats.avgTurretDamage)}`,
   ].join('\n');
 }
+
+export interface ChampionTeamStat {
+  championId: string;
+  games: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  kda: number;
+  avgKills: number;
+  avgDeaths: number;
+  avgAssists: number;
+  bansAgainst: number;
+  bansByUs: number;
+  presence: number;
+}
+
+export interface ChampionAnalyticsResult {
+  totalGames: number;
+  champions: ChampionTeamStat[];
+  bestPick: ChampionTeamStat | null;
+  worstPick: ChampionTeamStat | null;
+  mostBannedAgainst: ChampionTeamStat | null;
+}
+
+interface RawChampAgg {
+  games: number;
+  wins: number;
+  losses: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  bansAgainst: number;
+  bansByUs: number;
+}
+
+function getEmptyChampAgg(): RawChampAgg {
+  return {
+    games: 0,
+    wins: 0,
+    losses: 0,
+    kills: 0,
+    deaths: 0,
+    assists: 0,
+    bansAgainst: 0,
+    bansByUs: 0,
+  };
+}
+
+export function computeChampionAnalytics(matches: MatchResultRecord[]): ChampionAnalyticsResult {
+  const agg: Record<string, RawChampAgg> = {};
+  const ensure = (id: string): RawChampAgg => {
+    const key = id.trim().toLowerCase();
+    if (!agg[key]) agg[key] = getEmptyChampAgg();
+    return agg[key];
+  };
+
+  let totalGames = 0;
+
+  for (const match of matches) {
+    const gamesToCount =
+      Array.isArray(match.maps) && match.maps.length > 0
+        ? match.maps.map((m) => ({
+            result: m.result,
+            ourSide: m.ourSide,
+            blueBans: m.blueBans,
+            redBans: m.redBans,
+            playerStats: m.playerStats,
+          }))
+        : [
+            {
+              result: match.result,
+              ourSide: match.ourSide,
+              blueBans: match.blueBans,
+              redBans: match.redBans,
+              playerStats: match.playerStats,
+            },
+          ];
+
+    for (const game of gamesToCount) {
+      totalGames += 1;
+
+      if (game.ourSide === 'blue' || game.ourSide === 'red') {
+        const ourBans = game.ourSide === 'blue' ? game.blueBans : game.redBans;
+        const enemyBans = game.ourSide === 'blue' ? game.redBans : game.blueBans;
+        if (Array.isArray(enemyBans)) {
+          const seenEnemy = new Set<string>();
+          for (const cid of enemyBans) {
+            const clean = typeof cid === 'string' ? cid.trim().toLowerCase() : '';
+            if (!clean || seenEnemy.has(clean)) continue;
+            seenEnemy.add(clean);
+            ensure(clean).bansAgainst += 1;
+          }
+        }
+        if (Array.isArray(ourBans)) {
+          const seenOur = new Set<string>();
+          for (const cid of ourBans) {
+            const clean = typeof cid === 'string' ? cid.trim().toLowerCase() : '';
+            if (!clean || seenOur.has(clean)) continue;
+            seenOur.add(clean);
+            ensure(clean).bansByUs += 1;
+          }
+        }
+      }
+
+      if (Array.isArray(game.playerStats)) {
+        for (const entry of game.playerStats) {
+          const cid =
+            typeof entry.championId === 'string' ? entry.championId.trim().toLowerCase() : '';
+          if (!cid) continue;
+          const bucket = ensure(cid);
+          bucket.games += 1;
+          if (game.result === 'win') bucket.wins += 1;
+          else bucket.losses += 1;
+          bucket.kills += Number(entry.kills) || 0;
+          bucket.deaths += Number(entry.deaths) || 0;
+          bucket.assists += Number(entry.assists) || 0;
+        }
+      }
+    }
+  }
+
+  const champions: ChampionTeamStat[] = Object.entries(agg)
+    .map(([championId, b]) => {
+      const kda = b.games === 0 ? 0 : (b.kills + b.assists) / Math.max(1, b.deaths);
+      return {
+        championId,
+        games: b.games,
+        wins: b.wins,
+        losses: b.losses,
+        winRate: b.games === 0 ? 0 : Math.round((b.wins / b.games) * 100),
+        kda: Math.round(kda * 100) / 100,
+        avgKills: b.games === 0 ? 0 : Math.round((b.kills / b.games) * 10) / 10,
+        avgDeaths: b.games === 0 ? 0 : Math.round((b.deaths / b.games) * 10) / 10,
+        avgAssists: b.games === 0 ? 0 : Math.round((b.assists / b.games) * 10) / 10,
+        bansAgainst: b.bansAgainst,
+        bansByUs: b.bansByUs,
+        presence: b.games + b.bansAgainst,
+      };
+    })
+    .sort((a, b) => b.games - a.games || b.bansAgainst - a.bansAgainst || b.winRate - a.winRate);
+
+  const picked = champions.filter((c) => c.games > 0);
+  const pickedMin2 = picked.filter((c) => c.games >= 2);
+  const pool = pickedMin2.length >= 2 ? pickedMin2 : picked;
+
+  const bestPick =
+    pool.length > 0
+      ? [...pool].sort(
+          (a, b) => b.winRate - a.winRate || b.games - a.games || b.kda - a.kda
+        )[0]
+      : null;
+
+  const worstCandidates = pool.filter((c) => !bestPick || c.championId !== bestPick.championId);
+  const worstPick =
+    worstCandidates.length > 0
+      ? [...worstCandidates].sort(
+          (a, b) => a.winRate - b.winRate || b.games - a.games || a.kda - b.kda
+        )[0]
+      : null;
+
+  const bannedAgainst = champions.filter((c) => c.bansAgainst > 0);
+  const mostBannedAgainst =
+    bannedAgainst.length > 0
+      ? [...bannedAgainst].sort(
+          (a, b) => b.bansAgainst - a.bansAgainst || b.games - a.games
+        )[0]
+      : null;
+
+  return {
+    totalGames,
+    champions,
+    bestPick,
+    worstPick,
+    mostBannedAgainst,
+  };
+}
+
+export interface PlayerChampionStat {
+  games: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  kda: number;
+  avgKills: number;
+  avgDeaths: number;
+  avgAssists: number;
+}
+
+export function computePlayerChampionStats(
+  playerId: string,
+  matches: MatchResultRecord[]
+): Record<string, PlayerChampionStat> {
+  const agg: Record<
+    string,
+    { games: number; wins: number; losses: number; kills: number; deaths: number; assists: number }
+  > = {};
+
+  for (const match of matches) {
+    const gamesToCount =
+      Array.isArray(match.maps) && match.maps.length > 0
+        ? match.maps.map((m) => ({
+            result: m.result,
+            playerStats: m.playerStats,
+          }))
+        : [
+            {
+              result: match.result,
+              playerStats: match.playerStats,
+            },
+          ];
+
+    for (const game of gamesToCount) {
+      const entry = game.playerStats?.find((s) => s.playerId === playerId);
+      if (!entry) continue;
+      const cid =
+        typeof entry.championId === 'string' ? entry.championId.trim().toLowerCase() : '';
+      if (!cid) continue;
+      if (!agg[cid]) {
+        agg[cid] = { games: 0, wins: 0, losses: 0, kills: 0, deaths: 0, assists: 0 };
+      }
+      const b = agg[cid];
+      b.games += 1;
+      if (game.result === 'win') b.wins += 1;
+      else b.losses += 1;
+      b.kills += Number(entry.kills) || 0;
+      b.deaths += Number(entry.deaths) || 0;
+      b.assists += Number(entry.assists) || 0;
+    }
+  }
+
+  const out: Record<string, PlayerChampionStat> = {};
+  for (const [cid, b] of Object.entries(agg)) {
+    const kda = b.games === 0 ? 0 : (b.kills + b.assists) / Math.max(1, b.deaths);
+    out[cid] = {
+      games: b.games,
+      wins: b.wins,
+      losses: b.losses,
+      winRate: b.games === 0 ? 0 : Math.round((b.wins / b.games) * 100),
+      kda: Math.round(kda * 100) / 100,
+      avgKills: Math.round((b.kills / b.games) * 10) / 10,
+      avgDeaths: Math.round((b.deaths / b.games) * 10) / 10,
+      avgAssists: Math.round((b.assists / b.games) * 10) / 10,
+    };
+  }
+  return out;
+}

@@ -143,6 +143,8 @@ export function HomeView({
 
   const mainRoster = players.filter((p) => !p.isSub);
 
+  const recentForm = useMemo(() => matches.slice(0, 5), [matches]);
+
   const playerStatsMap = useMemo(() => {
     const map: Record<string, ReturnType<typeof computePlayerStats>> = {};
     for (const p of mainRoster) {
@@ -170,172 +172,252 @@ export function HomeView({
 
   return (
     <div className="space-y-6 sm:space-y-7">
-      {/* Matchday Hero — flat tactical steel frame with corner ticks, zero gradient fog */}
+      {/* Matchday Hero — cinematic tactical steel frame, GPU-only motion, zero heavy images */}
       <section className="tac-frame bg-[#15181C] border border-[#262A30] rounded-[2px]">
-        {/* Header bar */}
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 border-b border-[#262A30] bg-[#131619]">
-          <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.08em] text-[#8E95A0] min-w-0">
-            <span className="text-[#5F6670]">00</span>
-            <span aria-hidden="true" className="text-[#262A30]">/</span>
-            <span className="truncate">Ближайшее событие</span>
-            <span aria-hidden="true" className="text-[#262A30]">·</span>
-            <span
-              className={`font-semibold shrink-0 inline-flex items-center gap-1.5 ${
-                countdown.expired ? 'text-[#C6F02B]' : 'text-[#ECEFF2]'
-              }`}
-            >
-              {countdown.expired && (
-                <span className="w-1.5 h-1.5 bg-[#C6F02B] rounded-none shrink-0" />
-              )}
-              {categoryMeta.label}
-            </span>
-          </div>
-
-          {isAdmin ? (
-            <button
-              onClick={() => setEditing(true)}
-              aria-label="Изменить событие"
-              title="Изменить событие"
-              className="h-7 px-2.5 inline-flex items-center justify-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.06em] text-[#ECEFF2] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] rounded-[2px] transition-colors shrink-0"
-            >
-              <Edit3 className="w-3 h-3" />
-              <span className="hidden sm:inline">Изменить</span>
-            </button>
-          ) : (
-            <span
-              title="Редактирует только админ"
-              aria-label="Только просмотр"
-              className="text-[#5F6670] shrink-0"
-            >
-              <Lock className="w-3.5 h-3.5" />
-            </span>
+        <div className="relative overflow-hidden rounded-[2px]">
+          {/* Subtle atmospheric backdrop & tactical grid (0 KB, GPU-composited) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 tactical-grid"
+            style={{
+              backgroundImage:
+                'radial-gradient(ellipse 65% 95% at 92% 0%, rgba(198,240,43,0.09) 0%, transparent 62%), radial-gradient(ellipse 45% 80% at 8% 100%, rgba(198,240,43,0.045) 0%, transparent 60%), linear-gradient(to right, rgba(255,255,255,0.022) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.022) 1px, transparent 1px)',
+              backgroundSize: '100% 100%, 100% 100%, 28px 28px, 28px 28px',
+            }}
+          />
+          <div aria-hidden="true" className="hero-sheen" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 inset-x-0 h-[1.5px]"
+            style={{
+              background:
+                'linear-gradient(90deg, transparent 0%, rgba(198,240,43,0.55) 50%, transparent 100%)',
+            }}
+          />
+          {!crestError && (
+            <img
+              src={TEAM_EMBLEM_URL}
+              alt=""
+              aria-hidden="true"
+              decoding="async"
+              draggable={false}
+              className="pointer-events-none select-none absolute -right-10 -bottom-16 w-60 h-60 sm:w-72 sm:h-72 object-cover opacity-[0.045] grayscale contrast-125"
+            />
           )}
-        </div>
 
-        {/* Body */}
-        <div className="px-4 sm:px-6 py-5 sm:py-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-7">
-          {/* Left: Clean framed emblem + compact title + tight metadata */}
-          <div className="flex items-start gap-4 min-w-0 max-w-2xl">
-            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-[2px] border border-[#323740] bg-[#111315] shrink-0 flex items-center justify-center overflow-hidden">
-              {!crestError ? (
-                <img
-                  src={TEAM_EMBLEM_URL}
-                  alt="Iron Mantis"
-                  referrerPolicy="no-referrer"
-                  onError={() => setCrestError(true)}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span className="font-display text-lg font-bold tracking-wider text-[#C6F02B]">
-                  IM
-                </span>
-              )}
-            </div>
-
-            <div className="min-w-0 space-y-1.5">
-              <h1 className="font-display text-xl sm:text-[28px] font-bold tracking-[0.015em] text-[#ECEFF2] leading-tight break-words text-balance">
-                {event.title}
-              </h1>
-
-              {/* Tight single-line metadata */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono text-[#8E95A0] tabular-nums">
-                <span className="text-[#D4D8DD]">{formattedDate}</span>
-                {showEventOpponent && (
-                  <>
-                    <span className="text-[#3A404A]">·</span>
-                    <span className="text-[#ECEFF2]">
-                      <span className="text-[#8E95A0]">vs </span>
-                      <span className="font-semibold">{event.opponent}</span>
-                    </span>
-                  </>
+          {/* Header bar */}
+          <div className="relative z-10 flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 border-b border-[#262A30]/90 bg-[#131619]/85">
+            <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.08em] text-[#8E95A0] min-w-0">
+              <span className="text-[#5F6670]">00</span>
+              <span aria-hidden="true" className="text-[#262A30]">/</span>
+              <span className="truncate">Ближайшее событие</span>
+              <span aria-hidden="true" className="text-[#262A30]">·</span>
+              <span
+                className={`font-semibold shrink-0 inline-flex items-center gap-1.5 ${
+                  countdown.expired ? 'text-[#C6F02B]' : 'text-[#ECEFF2]'
+                }`}
+              >
+                {countdown.expired && (
+                  <span className="hero-live-dot w-1.5 h-1.5 bg-[#C6F02B] rounded-none shrink-0" />
                 )}
-              </div>
-
-              {event.details && (
-                <p className="text-xs text-[#8E95A0] leading-relaxed max-w-xl pt-0.5">
-                  {event.details}
-                </p>
-              )}
+                {categoryMeta.label}
+              </span>
             </div>
+
+            {isAdmin ? (
+              <button
+                onClick={() => setEditing(true)}
+                aria-label="Изменить событие"
+                title="Изменить событие"
+                className="h-7 px-2.5 inline-flex items-center justify-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.06em] text-[#ECEFF2] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] rounded-[2px] transition-colors shrink-0"
+              >
+                <Edit3 className="w-3 h-3" />
+                <span className="hidden sm:inline">Изменить</span>
+              </button>
+            ) : (
+              <span
+                title="Редактирует только админ"
+                aria-label="Только просмотр"
+                className="text-[#5F6670] shrink-0"
+              >
+                <Lock className="w-3.5 h-3.5" />
+              </span>
+            )}
           </div>
 
-          {/* Right: Tight monospace countdown plaque + weighted CTA pair */}
-          <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
-            <div className="border border-[#262A30] bg-[#111315] rounded-[2px] px-3.5 py-2.5 flex flex-col items-center lg:items-end gap-1">
-              <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.12em]">
-                {countdown.expired ? (
-                  <>
-                    <span className="w-1.5 h-1.5 bg-[#C6F02B] rounded-none" />
-                    <span className="text-[#C6F02B] font-semibold">LIVE</span>
-                  </>
+          {/* Body */}
+          <div className="relative z-10 px-4 sm:px-6 py-5 sm:py-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-7">
+            {/* Left: Framed emblem + cinematic title + metadata + recent form */}
+            <div className="flex items-start gap-4 sm:gap-5 min-w-0 max-w-2xl">
+              <div className="relative w-16 h-16 sm:w-[76px] sm:h-[76px] rounded-[2px] border border-[#C6F02B]/35 bg-black shrink-0 flex items-center justify-center overflow-hidden">
+                {!crestError ? (
+                  <img
+                    src={TEAM_EMBLEM_URL}
+                    alt="Iron Mantis"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setCrestError(true)}
+                    className="w-full h-full object-cover"
+                  />
                 ) : (
-                  <span className="text-[#5F6670]">ДО НАЧАЛА · МСК</span>
+                  <span className="font-display text-lg font-bold tracking-wider text-[#C6F02B]">
+                    IM
+                  </span>
                 )}
               </div>
-              <div className="font-mono text-xl sm:text-2xl font-semibold tracking-[0.06em] text-[#ECEFF2] tabular-nums leading-none whitespace-nowrap">
-                <span>{countdown.days}</span>
-                <span className="text-[#5F6670] mx-1">:</span>
-                <span>{countdown.hours}</span>
-                <span className="text-[#5F6670] mx-1">:</span>
-                <span>{countdown.minutes}</span>
-                <span className="text-[#5F6670] mx-1">:</span>
-                <span className={countdown.expired ? 'text-[#C6F02B]' : 'text-[#ECEFF2]'}>
-                  {countdown.seconds}
-                </span>
+
+              <div className="min-w-0 space-y-2">
+                <h1 className="font-display text-2xl sm:text-[32px] font-extrabold tracking-[0.015em] text-[#ECEFF2] leading-[1.12] break-words text-balance">
+                  {event.title}
+                </h1>
+
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-mono text-[#8E95A0] tabular-nums">
+                  <span className="text-[#D4D8DD]">{formattedDate}</span>
+                  {showEventOpponent && (
+                    <>
+                      <span className="text-[#3A404A]">·</span>
+                      <span className="text-[#ECEFF2]">
+                        <span className="text-[#8E95A0]">vs </span>
+                        <span className="font-semibold text-[#C6F02B]">{event.opponent}</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {event.details && (
+                  <p className="text-xs text-[#A3AAB4] leading-relaxed max-w-xl">
+                    {event.details}
+                  </p>
+                )}
+
+                {recentForm.length > 0 && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#5F6670]">
+                      Форма
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {recentForm.map((m) => {
+                        const isWin = m.result === 'win';
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => onNavigate('matches')}
+                            title={`vs ${m.opponent} · ${m.score}`}
+                            className={`w-5 h-5 rounded-[2px] text-[10px] font-mono font-bold inline-flex items-center justify-center border transition-transform hover:scale-110 ${
+                              isWin
+                                ? 'bg-[#C6F02B]/15 border-[#C6F02B]/45 text-[#C6F02B]'
+                                : 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                            }`}
+                          >
+                            {isWin ? 'W' : 'L'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
-            {showGames && (
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => onNavigate('draft')}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center px-5 py-2 text-xs font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] transition-colors whitespace-nowrap"
-                >
-                  Драфт
-                </button>
-                <button
-                  onClick={() => onNavigate('sandbox')}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center px-5 py-2 text-xs font-mono font-semibold uppercase tracking-[0.08em] text-[#ECEFF2] bg-transparent border border-[#3A404A] hover:border-[#ECEFF2] rounded-[2px] transition-colors whitespace-nowrap"
-                >
-                  Карта
-                </button>
+            {/* Right: Animated tactical countdown tiles + CTA pair */}
+            <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
+              <div className="border border-[#262A30] bg-[#111315]/95 rounded-[2px] px-3 py-2.5 flex flex-col items-center lg:items-end gap-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.12em]">
+                  {countdown.expired ? (
+                    <>
+                      <span className="hero-live-dot w-1.5 h-1.5 bg-[#C6F02B] rounded-none" />
+                      <span className="text-[#C6F02B] font-semibold">LIVE</span>
+                    </>
+                  ) : (
+                    <span className="text-[#6F7782]">ДО НАЧАЛА · МСК</span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { key: 'd', val: countdown.days, label: 'ДН' },
+                      { key: 'h', val: countdown.hours, label: 'ЧС' },
+                      { key: 'm', val: countdown.minutes, label: 'МН' },
+                      { key: 's', val: countdown.seconds, label: 'СК' },
+                    ] as const
+                  ).map((unit) => {
+                    const isSec = unit.key === 's';
+                    return (
+                      <div
+                        key={unit.key}
+                        className={`min-w-[46px] px-1.5 py-1 rounded-[2px] border text-center ${
+                          isSec && countdown.expired
+                            ? 'bg-[#C6F02B]/10 border-[#C6F02B]/40'
+                            : 'bg-[#15181C] border-[#262A30]'
+                        }`}
+                      >
+                        <div className="h-6 overflow-hidden flex items-center justify-center">
+                          <span
+                            key={unit.val}
+                            className={`countdown-digit font-mono text-lg sm:text-xl font-bold leading-none tabular-nums ${
+                              isSec ? 'text-[#C6F02B]' : 'text-[#ECEFF2]'
+                            }`}
+                          >
+                            {unit.val}
+                          </span>
+                        </div>
+                        <div className="text-[9px] font-mono uppercase tracking-[0.08em] text-[#5F6670] leading-none mt-0.5">
+                          {unit.label}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            )}
+
+              {showGames && (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => onNavigate('draft')}
+                    className="flex-1 sm:flex-initial inline-flex items-center justify-center px-5 py-2 text-xs font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] transition-colors whitespace-nowrap"
+                  >
+                    Драфт
+                  </button>
+                  <button
+                    onClick={() => onNavigate('sandbox')}
+                    className="flex-1 sm:flex-initial inline-flex items-center justify-center px-5 py-2 text-xs font-mono font-semibold uppercase tracking-[0.08em] text-[#ECEFF2] bg-[#111315]/80 border border-[#3A404A] hover:border-[#ECEFF2] rounded-[2px] transition-colors whitespace-nowrap"
+                  >
+                    Карта
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Main Roster — dense tactical rows with slot numbers, role-framed avatars, KDA & S-tier pool */}
+      {/* Main Roster — dense tactical rows with role-framed avatars, KDA & S-tier pool */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between px-0.5">
-          <div className="flex items-center gap-2">
-            <h2 className="font-display text-sm sm:text-base font-bold tracking-[0.08em] uppercase text-[#ECEFF2]">
-              Основной состав
-            </h2>
-            <span className="font-mono text-[11px] text-[#5F6670] tabular-nums">
-              [{mainRoster.length}]
-            </span>
-          </div>
+          <h2 className="font-display text-sm sm:text-base font-bold tracking-[0.08em] uppercase text-[#ECEFF2]">
+            Основной состав
+          </h2>
           <button
             onClick={() => onNavigate('roster')}
-            className="text-[11px] font-mono uppercase tracking-[0.06em] text-[#8E95A0] hover:text-[#C6F02B] transition-colors tabular-nums inline-flex items-center gap-1"
+            className="text-[11px] font-mono uppercase tracking-[0.06em] text-[#8E95A0] hover:text-[#C6F02B] transition-colors inline-flex items-center gap-1"
           >
-            Все {players.length}
+            Весь состав
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
         <div className="border border-[#262A30] bg-[#15181C] rounded-[2px] divide-y divide-[#1E2227]">
           {/* Table column labels (desktop) */}
-          <div className="hidden sm:grid sm:grid-cols-[2.25rem_1fr_7rem_7.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
-            <span>#</span>
+          <div className="hidden sm:grid sm:grid-cols-[1fr_7rem_7.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
             <span>Игрок / Роль</span>
             <span className="text-right">KDA / Игры</span>
             <span className="text-right">Пул S</span>
             <span />
           </div>
 
-          {mainRoster.map((player, idx) => {
+          {mainRoster.map((player) => {
             const st = playerStatsMap[player.id];
             const roleColor = ROLE_FRAME_COLORS[player.role] || ROLE_FRAME_COLORS.sub;
             const sHeroes = player.tiers.S.map(getChampion).filter(Boolean).slice(0, 3);
@@ -344,12 +426,8 @@ export function HomeView({
               <button
                 key={player.id}
                 onClick={() => onOpenPlayer(player.id)}
-                className="group w-full grid grid-cols-[1.75rem_1fr_auto_1rem] sm:grid-cols-[2.25rem_1fr_7rem_7.5rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-2.5 text-left hover:bg-[#1A1D21] transition-colors"
+                className="group w-full grid grid-cols-[1fr_auto_1rem] sm:grid-cols-[1fr_7rem_7.5rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-2.5 text-left hover:bg-[#1A1D21] transition-colors"
               >
-                <span className="font-mono text-[11px] text-[#5F6670] tabular-nums">
-                  {String(idx + 1).padStart(2, '0')}
-                </span>
-
                 <div className="flex items-center gap-3 min-w-0">
                   <PlayerAvatar
                     playerId={player.id}

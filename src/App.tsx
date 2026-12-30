@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LeftDrawer } from './components/LeftDrawer';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { BackupModal, type RestoredBackupData } from './components/BackupModal';
 import { TelegramAuthModal } from './components/TelegramAuthModal';
 import { HomeView } from './components/HomeView';
 import { RosterView } from './components/RosterView';
@@ -32,6 +35,7 @@ import {
 import {
   deleteDraftFromCloud,
   deleteSharedLobbyFromCloud,
+  deleteSharedPlayerFromCloud,
   deleteTacticFromCloud,
   fetchSharedEvent,
   fetchSharedLobbies,
@@ -47,9 +51,11 @@ import {
 } from './lib/storage';
 import {
   deleteMatchResultApi,
+  deleteServerRosterPlayer,
   deleteTeamDraft,
   fetchMatchResults,
   fetchServerPlayerTiers,
+  fetchServerRoster,
   fetchServerSchedule,
   fetchTeamDrafts,
   fetchTelegramReactions,
@@ -61,6 +67,7 @@ import {
   saveServerSchedule,
   saveTeamDraft,
   sendTelegramNotification,
+  upsertServerRosterPlayer,
   verifyTelegramSession,
   type ServerPlayerTiers,
   type TelegramNotifyResult,
@@ -122,6 +129,7 @@ function AppShell() {
   const [tgConfigured, setTgConfigured] = useState(false);
   const [tgBotUsername, setTgBotUsername] = useState<string | undefined>(undefined);
   const [tgAuthModalOpen, setTgAuthModalOpen] = useState(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [tgReactions, setTgReactions] = useState<TelegramReactionsMap>({});
   const [tgPlayerLinks, setTgPlayerLinks] = useState<Record<string, TelegramPlayerLink>>({});
   const [tgSessionProfile, setTgSessionProfile] = useState<TelegramPlayerLink | null>(() => {
@@ -326,14 +334,32 @@ function AppShell() {
       setTgReactions(data.lobbies);
       setTgPlayerLinks(data.playerLinks);
     });
-    Promise.all([fetchSharedPlayers(), fetchServerPlayerTiers()]).then(([shared, tiers]) => {
-      const base = shared && shared.length > 0 ? shared : localStore.getPlayers();
-      const merged = mergeServerTiers(base, tiers);
-      if ((shared && shared.length > 0) || merged !== base) {
-        setPlayers(merged);
-        localStore.setPlayers(merged);
+    Promise.all([fetchSharedPlayers(), fetchServerPlayerTiers(), fetchServerRoster()]).then(
+      ([shared, tiers, serverRoster]) => {
+        let base = shared && shared.length > 0 ? shared : localStore.getPlayers();
+        if ((!shared || shared.length === 0) && serverRoster?.custom && serverRoster.roster.length > 0) {
+          base = serverRoster.roster.map((rp) => ({
+            id: rp.id,
+            nickname: rp.nickname,
+            role: rp.role === 'flex' ? 'mid' : rp.role,
+            isSub: rp.isSub,
+            isCaptain: rp.isCaptain,
+            bio: rp.bio || '',
+            joinedAt: rp.joinedAt,
+            tiers: { S: [], A: [], B: [], C: [], D: [] },
+          }));
+        }
+        const merged = mergeServerTiers(base, tiers);
+        if (
+          (shared && shared.length > 0) ||
+          (serverRoster?.custom && serverRoster.roster.length > 0) ||
+          merged !== base
+        ) {
+          setPlayers(merged);
+          localStore.setPlayers(merged);
+        }
       }
-    });
+    );
     Promise.all([fetchSharedEvent(), fetchServerSchedule()]).then(
       ([sharedEvent, serverEvent]) => {
         const sharedTime = sharedEvent?.updatedAt ? new Date(sharedEvent.updatedAt).getTime() || 0 : 0;
@@ -532,12 +558,117 @@ function AppShell() {
     [user]
   );
 
+  const handleBackupRestored = useCallback(
+    async (data: RestoredBackupData, mode: 'merge' | 'replace') => {
+      const updatedPlayersList: PlayerProfile[] = [];
+      const nowIso = new Date().toISOString();
+
+      let basePlayers = [...players];
+      if (data.roster && data.roster.length > 0) {
+        const byId: Record<string, PlayerProfile> = {};
+        for (const p of players) byId[p.id] = p;
+        const restoredList: PlayerProfile[] = data.roster.map((rp) => {
+          const prev = byId[rp.id];
+          return {
+            id: rp.id,
+            nickname: rp.nickname,
+            role: rp.role === 'flex' ? 'mid' : rp.role,
+            isSub: rp.isSub,
+            isCaptain: rp.isCaptain,
+            bio: rp.bio ?? prev?.bio ?? '',
+            joinedAt: rp.joinedAt ?? prev?.joinedAt,
+            tiers: prev?.tiers ?? { S: [], A: [], B: [], C: [], D: [] },
+            updatedAt: prev?.updatedAt || nowIso,
+          };
+        });
+        if (mode === 'replace') {
+          basePlayers = restoredList;
+        } else {
+          const mergedById: Record<string, PlayerProfile> = {};
+          for (const p of basePlayers) mergedById[p.id] = p;
+          for (const rp of restoredList) mergedById[rp.id] = rp;
+          basePlayers = Object.values(mergedById);
+        }
+      }
+
+      const nextPlayers = basePlayers.map((p) => {
+        const restored = data.playerTiers[p.id];
+        if (restored) {
+          const updated: PlayerProfile = {
+            ...p,
+            tiers: {
+              S: restored.S || [],
+              A: restored.A || [],
+              B: restored.B || [],
+              C: restored.C || [],
+              D: restored.D || [],
+            },
+            updatedAt: restored.updatedAt || nowIso,
+          };
+          updatedPlayersList.push(updated);
+          return updated;
+        }
+        if (mode === 'replace') {
+          const cleared: PlayerProfile = {
+            ...p,
+            tiers: { S: [], A: [], B: [], C: [], D: [] },
+            updatedAt: nowIso,
+          };
+          updatedPlayersList.push(cleared);
+          return cleared;
+        }
+        if (data.roster?.some((rp) => rp.id === p.id)) {
+          updatedPlayersList.push(p);
+        }
+        return p;
+      });
+
+      setPlayers(nextPlayers);
+      localStore.setPlayers(nextPlayers);
+
+      setMatches(data.matches);
+      setDrafts(data.teamDrafts);
+      localStore.setDrafts(data.teamDrafts);
+
+      if (data.scheduleEvent) {
+        setEvent(data.scheduleEvent);
+        localStore.setEvent(data.scheduleEvent);
+      }
+
+      if (user && isAdminUser(user)) {
+        const tasks: Promise<unknown>[] = updatedPlayersList.map((p) =>
+          saveSharedPlayerToCloud(user.uid, p)
+        );
+        if (mode === 'replace' && data.roster && data.roster.length > 0) {
+          const keptIds = new Set(nextPlayers.map((p) => p.id));
+          for (const oldP of players) {
+            if (!keptIds.has(oldP.id)) {
+              tasks.push(deleteSharedPlayerFromCloud(oldP.id));
+            }
+          }
+        }
+        if (data.scheduleEvent) {
+          tasks.push(saveSharedEventToCloud(user.uid, data.scheduleEvent));
+        }
+        const results = await Promise.allSettled(tasks);
+        const failed = results.some((r) => r.status === 'rejected');
+        if (failed) {
+          console.error('Some Firestore writes failed during backup restore', results);
+        }
+      }
+    },
+    [players, user]
+  );
+
   const handleSaveMatch = useCallback(
-    async (match: MatchResultRecord): Promise<{ ok: boolean; message?: string }> => {
+    async (
+      match: MatchResultRecord,
+      options?: { sendCardToTelegram?: boolean }
+    ): Promise<{ ok: boolean; message?: string; cardSent?: boolean; cardMessage?: string }> => {
       if (!isAdminUser(user)) {
         return { ok: false, message: 'Только администратор может изменять матчи' };
       }
-      const res = await saveMatchResultApi(match);
+      const res = await saveMatchResultApi(match, options);
       if (!res.ok) return { ok: false, message: res.message };
       const saved = res.match || match;
       setMatches((prev) => {
@@ -545,7 +676,7 @@ function AppShell() {
         next.sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime());
         return next;
       });
-      return { ok: true };
+      return { ok: true, cardSent: res.cardSent, cardMessage: res.cardMessage };
     },
     [user]
   );
@@ -569,21 +700,49 @@ function AppShell() {
       const isOwnProfile = Boolean(editablePlayerId && updated.id === editablePlayerId);
       if (!admin && !isOwnProfile) return;
 
+      const prevPlayer = players.find((p) => p.id === updated.id);
+      const tiersChanged =
+        !prevPlayer || JSON.stringify(prevPlayer.tiers) !== JSON.stringify(updated.tiers);
+      const metaChanged =
+        !prevPlayer ||
+        prevPlayer.nickname !== updated.nickname ||
+        prevPlayer.role !== updated.role ||
+        prevPlayer.isSub !== updated.isSub ||
+        Boolean(prevPlayer.isCaptain) !== Boolean(updated.isCaptain) ||
+        (prevPlayer.bio || '') !== (updated.bio || '') ||
+        (prevPlayer.joinedAt || '') !== (updated.joinedAt || '');
+
       setRosterSaveError(null);
-      let previous: PlayerProfile[] | null = null;
-      setPlayers((prev) => {
-        previous = prev;
-        const next = prev.map((p) => (p.id === updated.id ? updated : p));
-        localStore.setPlayers(next);
-        return next;
-      });
+      const previous = players;
+      const next = players.map((p) => (p.id === updated.id ? updated : p));
+      setPlayers(next);
+      localStore.setPlayers(next);
 
       if (admin && user) {
         saveSharedPlayerToCloud(user.uid, updated).catch((e) => {
           console.error(e);
           setRosterSaveError('Не удалось сохранить изменения в Firestore — проверьте соединение');
         });
+        if (metaChanged) {
+          void upsertServerRosterPlayer({
+            id: updated.id,
+            nickname: updated.nickname,
+            role: updated.role,
+            isSub: updated.isSub,
+            isCaptain: updated.isCaptain,
+            bio: updated.bio,
+            joinedAt: updated.joinedAt,
+          }).then((res) => {
+            if (!res.ok) {
+              setRosterSaveError(
+                `Не удалось синхронизировать состав с ботом: ${res.message || 'ошибка сервера'}`
+              );
+            }
+          });
+        }
       }
+
+      if (!tiersChanged) return;
 
       void saveServerPlayerTiers(updated.id, updated.tiers, tgSessionToken).then((res) => {
         if (!res.ok) {
@@ -596,17 +755,15 @@ function AppShell() {
               // storage unavailable
             }
             setRosterSaveError('Сессия Telegram устарела — подтвердите вход заново');
-            if (previous) {
-              setPlayers(previous);
-              localStore.setPlayers(previous);
-            }
+            setPlayers(previous);
+            localStore.setPlayers(previous);
           } else {
             setRosterSaveError(
               admin
                 ? `Не удалось синхронизировать с ботом: ${res.message || 'ошибка сервера'}`
                 : res.message || 'Не удалось сохранить изменения'
             );
-            if (!admin && previous) {
+            if (!admin) {
               setPlayers(previous);
               localStore.setPlayers(previous);
             }
@@ -614,7 +771,66 @@ function AppShell() {
         }
       });
     },
-    [user, editablePlayerId, tgSessionToken]
+    [players, user, editablePlayerId, tgSessionToken]
+  );
+
+  const handleAddPlayer = useCallback(
+    (player: PlayerProfile) => {
+      if (!isAdminUser(user) || !user) return;
+      setRosterSaveError(null);
+      const next = [...players, player];
+      setPlayers(next);
+      localStore.setPlayers(next);
+      setSelectedPlayerId(player.id);
+
+      saveSharedPlayerToCloud(user.uid, player).catch((e) => {
+        console.error(e);
+        setRosterSaveError('Не удалось сохранить нового игрока в Firestore');
+      });
+
+      void upsertServerRosterPlayer({
+        id: player.id,
+        nickname: player.nickname,
+        role: player.role,
+        isSub: player.isSub,
+        isCaptain: player.isCaptain,
+        bio: player.bio,
+        joinedAt: player.joinedAt,
+      }).then((res) => {
+        if (!res.ok) {
+          setRosterSaveError(
+            `Игрок добавлен на сайт, но бот не обновлён: ${res.message || 'ошибка сервера'}`
+          );
+        }
+      });
+    },
+    [players, user]
+  );
+
+  const handleDeletePlayer = useCallback(
+    (playerId: string) => {
+      if (!isAdminUser(user) || !user) return;
+      if (players.length <= 1) return;
+      setRosterSaveError(null);
+      const next = players.filter((p) => p.id !== playerId);
+      setPlayers(next);
+      localStore.setPlayers(next);
+      if (selectedPlayerId === playerId) setSelectedPlayerId(null);
+
+      deleteSharedPlayerFromCloud(playerId).catch((e) => {
+        console.error(e);
+        setRosterSaveError('Не удалось удалить игрока из Firestore');
+      });
+
+      void deleteServerRosterPlayer(playerId).then((res) => {
+        if (!res.ok) {
+          setRosterSaveError(
+            `Игрок удалён с сайта, но бот не обновлён: ${res.message || 'ошибка сервера'}`
+          );
+        }
+      });
+    },
+    [players, user, selectedPlayerId]
   );
 
   const handleSavePreset = useCallback(
@@ -867,7 +1083,8 @@ function AppShell() {
             })}
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
             {myTelegramLink?.playerId || user ? (
               <button
                 onClick={() => {
@@ -933,7 +1150,19 @@ function AppShell() {
         onTelegramAuth={() => setTgAuthModalOpen(true)}
         tgLinkedNickname={myTelegramLink?.nickname}
         isTeamMember={isTeamMember}
+        isAdmin={isAdmin}
+        onOpenBackup={() => setBackupModalOpen(true)}
         syncing={syncing}
+      />
+
+      <BackupModal
+        open={backupModalOpen && isAdmin}
+        onClose={() => setBackupModalOpen(false)}
+        players={players}
+        matches={matches}
+        drafts={drafts}
+        event={event}
+        onRestored={handleBackupRestored}
       />
 
       <TelegramAuthModal
@@ -963,95 +1192,100 @@ function AppShell() {
       )}
 
       <main className="flex-1 max-w-[1360px] w-full mx-auto px-3 sm:px-6 pt-4 sm:pt-7 pb-20 md:pb-8">
-        {activeTab === 'home' && (
-          <HomeView
-            event={event}
-            onSaveEvent={handleSaveEvent}
-            isAdmin={isAdmin}
-            players={players}
-            matches={matches}
-            lobbiesCount={lobbies.length}
-            matchesCount={matches.length}
-            draftsCount={drafts.length}
-            onNavigate={handleNavigate}
-            onOpenPlayer={handleOpenPlayer}
-            showGames={canAccessTeamData}
-          />
-        )}
+        <div key={activeTab} className="tab-enter">
+          {activeTab === 'home' && (
+            <HomeView
+              event={event}
+              onSaveEvent={handleSaveEvent}
+              isAdmin={isAdmin}
+              players={players}
+              matches={matches}
+              lobbiesCount={lobbies.length}
+              matchesCount={matches.length}
+              draftsCount={drafts.length}
+              onNavigate={handleNavigate}
+              onOpenPlayer={handleOpenPlayer}
+              showGames={canAccessTeamData}
+            />
+          )}
 
-        {activeTab === 'roster' && (
-          <RosterView
-            players={players}
-            matches={matches}
-            selectedPlayerId={selectedPlayerId}
-            onSelectPlayer={(id) => {
-              setRosterSaveError(null);
-              setSelectedPlayerId(id);
-            }}
-            onUpdatePlayer={handleUpdatePlayer}
-            onUsePlayerInDraft={() => handleNavigate('draft')}
-            isAdmin={isAdmin}
-            editablePlayerId={editablePlayerId}
-            onOpenTelegramAuth={() => setTgAuthModalOpen(true)}
-            needsReauth={needsTierReauth}
-            saveError={rosterSaveError}
-            onClearSaveError={() => setRosterSaveError(null)}
-          />
-        )}
+          {activeTab === 'roster' && (
+            <RosterView
+              players={players}
+              matches={matches}
+              selectedPlayerId={selectedPlayerId}
+              onSelectPlayer={(id) => {
+                setRosterSaveError(null);
+                setSelectedPlayerId(id);
+              }}
+              onUpdatePlayer={handleUpdatePlayer}
+              onAddPlayer={handleAddPlayer}
+              onDeletePlayer={handleDeletePlayer}
+              onUsePlayerInDraft={() => handleNavigate('draft')}
+              isAdmin={isAdmin}
+              editablePlayerId={editablePlayerId}
+              onOpenTelegramAuth={() => setTgAuthModalOpen(true)}
+              needsReauth={needsTierReauth}
+              saveError={rosterSaveError}
+              onClearSaveError={() => setRosterSaveError(null)}
+            />
+          )}
 
-        {activeTab === 'matches' && (
-          <MatchesView
-            matches={matches}
-            players={players}
-            isAdmin={isAdmin}
-            onSaveMatch={handleSaveMatch}
-            onDeleteMatch={handleDeleteMatch}
-            onOpenPlayer={handleOpenPlayer}
-          />
-        )}
+          {activeTab === 'matches' && (
+            <MatchesView
+              matches={matches}
+              players={players}
+              isAdmin={isAdmin}
+              onSaveMatch={handleSaveMatch}
+              onDeleteMatch={handleDeleteMatch}
+              onOpenPlayer={handleOpenPlayer}
+            />
+          )}
 
-        {activeTab === 'lobbies' && isTeamMember && (
-          <LobbyView
-            lobbies={lobbies}
-            players={players}
-            user={user}
-            isAdmin={isAdmin}
-            tgConfigured={tgConfigured}
-            tgReactions={tgReactions}
-            tgPlayerLinks={tgPlayerLinks}
-            onRefreshReactions={refreshTelegramReactions}
-            onLinkTelegramPlayer={handleLinkTelegramPlayer}
-            onOpenTelegramAuth={() => setTgAuthModalOpen(true)}
-            onSignIn={handleSignIn}
-            onSaveLobby={handleSaveLobby}
-            onDeleteLobby={handleDeleteLobby}
-            onSendReminder={handleSendLobbyReminder}
-            onRsvpLobby={handleRsvpLobby}
-          />
-        )}
+          {activeTab === 'lobbies' && isTeamMember && (
+            <LobbyView
+              lobbies={lobbies}
+              players={players}
+              user={user}
+              isAdmin={isAdmin}
+              tgConfigured={tgConfigured}
+              tgReactions={tgReactions}
+              tgPlayerLinks={tgPlayerLinks}
+              onRefreshReactions={refreshTelegramReactions}
+              onLinkTelegramPlayer={handleLinkTelegramPlayer}
+              onOpenTelegramAuth={() => setTgAuthModalOpen(true)}
+              onSignIn={handleSignIn}
+              onSaveLobby={handleSaveLobby}
+              onDeleteLobby={handleDeleteLobby}
+              onSendReminder={handleSendLobbyReminder}
+              onRsvpLobby={handleRsvpLobby}
+            />
+          )}
 
-        {activeTab === 'draft' && (
-          <DraftView
-            players={players}
-            drafts={canAccessTeamData ? drafts : []}
-            activeDraft={activeDraft}
-            onChangeActiveDraft={setActiveDraft}
-            onSavePreset={handleSavePreset}
-            onDeletePreset={handleDeletePreset}
-            onOpenInSandbox={handleOpenInSandbox}
-            isTeamMember={canAccessTeamData}
-          />
-        )}
+          {activeTab === 'draft' && (
+            <DraftView
+              players={players}
+              matches={matches}
+              drafts={canAccessTeamData ? drafts : []}
+              activeDraft={activeDraft}
+              onChangeActiveDraft={setActiveDraft}
+              onSavePreset={handleSavePreset}
+              onDeletePreset={handleDeletePreset}
+              onOpenInSandbox={handleOpenInSandbox}
+              isTeamMember={canAccessTeamData}
+            />
+          )}
 
-        {activeTab === 'sandbox' && (
-          <SandboxView
-            drafts={canAccessTeamData ? drafts : []}
-            activeDraft={activeDraft}
-            initialDraftToLoad={sandboxDraftToLoad}
-            onClearInitialDraft={handleClearInitialDraft}
-            isTeamMember={canAccessTeamData}
-          />
-        )}
+          {activeTab === 'sandbox' && (
+            <SandboxView
+              drafts={canAccessTeamData ? drafts : []}
+              activeDraft={activeDraft}
+              initialDraftToLoad={sandboxDraftToLoad}
+              onClearInitialDraft={handleClearInitialDraft}
+              isTeamMember={canAccessTeamData}
+            />
+          )}
+        </div>
       </main>
 
       <nav
@@ -1098,6 +1332,8 @@ function AppShell() {
           </div>
         </div>
       </footer>
+
+      <OfflineIndicator />
     </div>
   );
 }

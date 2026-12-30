@@ -129,7 +129,7 @@ async function buildChampionPortrait(
   if (champ?.avatar) {
     const cleanRel = champ.avatar.replace(/^\/+/, '');
     const fullPath = path.resolve(PUBLIC_DIR, cleanRel);
-    if (fullPath.startsWith(PUBLIC_DIR) && fs.existsSync(fullPath)) {
+    if (fullPath.startsWith(PUBLIC_DIR + path.sep) && fs.existsSync(fullPath)) {
       try {
         return await sharp(fullPath)
           .resize(size, size, { fit: 'cover', position: 'center' })

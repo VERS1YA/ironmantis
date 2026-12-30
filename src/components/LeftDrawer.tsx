@@ -4,6 +4,7 @@ import {
   Check,
   Cloud,
   Crosshair,
+  Database,
   Home,
   LogOut,
   Map,
@@ -15,6 +16,7 @@ import type { User } from 'firebase/auth';
 import type { NavTab } from '../types';
 import { TEAM_EMBLEM_URL } from '../types';
 import { GoogleIcon, TelegramIcon } from './BrandIcons';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LeftDrawerProps {
   open: boolean;
@@ -27,6 +29,8 @@ interface LeftDrawerProps {
   onTelegramAuth: () => void;
   tgLinkedNickname?: string | null;
   isTeamMember: boolean;
+  isAdmin: boolean;
+  onOpenBackup: () => void;
   syncing: boolean;
 }
 
@@ -50,6 +54,8 @@ export function LeftDrawer({
   onTelegramAuth,
   tgLinkedNickname,
   isTeamMember,
+  isAdmin,
+  onOpenBackup,
   syncing,
 }: LeftDrawerProps) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -86,7 +92,7 @@ export function LeftDrawer({
         {/* Header */}
         <div className="flex items-center justify-between px-4 h-14 border-b border-[#262A30] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-[2px] overflow-hidden bg-[#1A1D21] border border-[#323740] shrink-0 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-[2px] overflow-hidden bg-black border border-[#323740] shrink-0 flex items-center justify-center">
               {!imgFailed ? (
                 <img
                   src={TEAM_EMBLEM_URL}
@@ -148,8 +154,22 @@ export function LeftDrawer({
         {/* Spacer pushes auth buttons to the bottom */}
         <div className="flex-1" />
 
-        {/* Bottom Authorization section: Google & Telegram */}
+        {/* Bottom Authorization section: Install, Backup, Google & Telegram */}
         <div className="p-3 bg-[#111315] border-t border-[#262A30] shrink-0 space-y-2">
+          <PWAInstallButton variant="drawer" onAction={onClose} />
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenBackup();
+              }}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-[#C6F02B] border border-[#C6F02B]/35 bg-[#C6F02B]/10 hover:bg-[#C6F02B]/15 hover:border-[#C6F02B]/60 rounded-[2px] transition-colors"
+            >
+              <Database className="w-3.5 h-3.5 shrink-0" />
+              <span>Бэкап / Восстановить</span>
+            </button>
+          )}
           {user ? (
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] border border-[#262A30] bg-[#15181C]">
               <div className="flex items-center gap-2 min-w-0">

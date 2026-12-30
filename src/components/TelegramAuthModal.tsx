@@ -216,7 +216,7 @@ export function TelegramAuthModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="tac-frame w-full max-w-sm bg-[#15181C] border border-[#262A30] rounded-[2px] p-5 space-y-4">
+      <div className="tac-frame w-full max-w-sm max-h-[90vh] overflow-y-auto bg-[#15181C] border border-[#262A30] rounded-[2px] p-5 space-y-4">
         <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#262A30]">
           <div className="space-y-1">
             <h3 className="font-display text-base font-bold uppercase tracking-[0.04em] text-[#ECEFF2] inline-flex items-center gap-2">

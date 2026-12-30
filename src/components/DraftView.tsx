@@ -12,9 +12,11 @@ import {
 } from 'lucide-react';
 import { CHAMPIONS, getChampion } from '../data/champions';
 import { DEFAULT_LINEUP_IDS } from '../data/defaults';
+import { computePlayerChampionStats } from '../lib/stats';
 import type {
   DraftPreset,
   LaneRole,
+  MatchResultRecord,
   PlayerProfile,
   TeamSide,
   TierKey,
@@ -37,6 +39,7 @@ export interface ActiveDraftState {
 
 interface DraftViewProps {
   players: PlayerProfile[];
+  matches: MatchResultRecord[];
   drafts: DraftPreset[];
   activeDraft: ActiveDraftState;
   onChangeActiveDraft: (next: ActiveDraftState) => void;
@@ -64,6 +67,7 @@ function getPlayerTierForChampion(player: PlayerProfile | undefined, champId: st
 
 export function DraftView({
   players,
+  matches,
   drafts,
   activeDraft,
   onChangeActiveDraft,
@@ -108,6 +112,11 @@ export function DraftView({
     const pid = activeDraft.ourLineup[selectedSlot.index] || DEFAULT_LINEUP_IDS[selectedSlot.index];
     return playerMap[pid];
   }, [isTeamMember, selectedSlot, activeDraft.ourSide, activeDraft.ourLineup, playerMap]);
+
+  const focusedPlayerChampStats = useMemo(() => {
+    if (!focusedPlayer || matches.length === 0) return {};
+    return computePlayerChampionStats(focusedPlayer.id, matches);
+  }, [focusedPlayer, matches]);
 
   const recommended = useMemo(() => {
     if (!focusedPlayer) return [];
@@ -524,15 +533,28 @@ export function DraftView({
           <div className="p-3.5 space-y-3.5">
             {/* Player Tier Recommendations */}
             {focusedPlayer && recommended.length > 0 && (
-              <div className="flex gap-1.5 overflow-x-auto pb-1 border-b border-[#1E2227]">
+              <div className="flex gap-1.5 overflow-x-auto pb-1.5 border-b border-[#1E2227]">
                 {recommended.map(({ id, tier, taken }) => {
                   const champ = getChampion(id);
                   if (!champ) return null;
+                  const stat = focusedPlayerChampStats[id.toLowerCase()];
+                  const wrColor = !stat
+                    ? '#5F6670'
+                    : stat.winRate >= 55
+                      ? '#C6F02B'
+                      : stat.winRate >= 45
+                        ? '#ECEFF2'
+                        : '#FB7185';
                   return (
                     <button
                       key={id}
                       onClick={() => assignChampion(id)}
-                      className={`flex flex-col items-center gap-1 p-1.5 border rounded-[2px] shrink-0 w-[62px] transition-colors ${
+                      title={
+                        stat
+                          ? `${champ.name}: ${stat.wins}W/${stat.losses}L (${stat.winRate}%) · KDA ${stat.kda.toFixed(2)} (${stat.avgKills}/${stat.avgDeaths}/${stat.avgAssists})`
+                          : champ.name
+                      }
+                      className={`flex flex-col items-center gap-0.5 p-1.5 border rounded-[2px] shrink-0 w-[78px] transition-colors ${
                         taken
                           ? 'opacity-35 bg-[#111315] border-[#1E2227]'
                           : 'bg-[#111315] border-[#262A30] hover:border-[#3A404A] hover:bg-[#1A1D21]'
@@ -540,11 +562,26 @@ export function DraftView({
                     >
                       <ChampionBadge champion={champ} size="sm" tier={tier} muted={taken} />
                       <span
-                        className="text-[10px] font-medium truncate max-w-full"
+                        className="text-[10px] font-medium truncate max-w-full mt-0.5"
                         style={{ color: taken ? '#5F6670' : TIER_META[tier].color }}
                       >
                         {champ.name}
                       </span>
+                      {stat ? (
+                        <div className="text-[9px] font-mono tabular-nums leading-tight text-center">
+                          <span style={{ color: taken ? '#5F6670' : wrColor }} className="font-bold">
+                            {stat.winRate}%
+                          </span>
+                          <span className="text-[#5F6670] ml-1">
+                            {stat.wins}/{stat.losses}
+                          </span>
+                          <div className="text-[#8E95A0]">KDA {stat.kda.toFixed(1)}</div>
+                        </div>
+                      ) : (
+                        <span className="text-[9px] font-mono text-[#4A525E] leading-tight">
+                          —
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -583,20 +620,41 @@ export function DraftView({
                 {filteredChampions.map((champ) => {
                   const taken = usedIds.has(champ.id);
                   const tier = focusedPlayer ? getPlayerTierForChampion(focusedPlayer, champ.id) : null;
+                  const stat = focusedPlayer
+                    ? focusedPlayerChampStats[champ.id.toLowerCase()]
+                    : undefined;
                   return (
                     <button
                       key={champ.id}
                       onClick={() => assignChampion(champ.id)}
-                      className={`flex flex-col items-center gap-1 p-1.5 border rounded-[2px] transition-colors ${
+                      title={
+                        stat
+                          ? `${champ.name}: ${stat.wins}W/${stat.losses}L (${stat.winRate}%) · KDA ${stat.kda.toFixed(2)}`
+                          : champ.name
+                      }
+                      className={`min-w-0 flex flex-col items-center gap-0.5 p-1.5 border rounded-[2px] transition-colors ${
                         taken
                           ? 'opacity-30 bg-[#111315] border-[#1E2227]'
                           : 'bg-[#111315] border-[#262A30] hover:border-[#3A404A] hover:bg-[#1A1D21]'
                       }`}
                     >
                       <ChampionBadge champion={champ} size="sm" tier={tier || undefined} muted={taken} />
-                      <span className="text-[10px] font-medium text-[#ECEFF2] truncate max-w-full">
+                      <span className="text-[10px] font-medium text-[#ECEFF2] truncate max-w-full mt-0.5">
                         {champ.name}
                       </span>
+                      {stat && (
+                        <span
+                          className={`text-[9px] font-mono tabular-nums leading-none ${
+                            stat.winRate >= 55
+                              ? 'text-[#C6F02B]'
+                              : stat.winRate >= 45
+                                ? 'text-[#CFD4DC]'
+                                : 'text-rose-400'
+                          }`}
+                        >
+                          {stat.winRate}% · {stat.kda.toFixed(1)}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

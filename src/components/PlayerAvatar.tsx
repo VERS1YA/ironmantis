@@ -14,7 +14,7 @@ export const ROLE_FRAME_COLORS: Record<RoleKey, string> = {
 const PLAYER_ROLE_FALLBACK: Record<string, RoleKey> = {
   vers1ya: 'top',
   vhn: 'jungle',
-  utakejgigotroll: 'jungle',
+  aphalin: 'jungle',
   levimtvshow: 'mid',
   brasl: 'mid',
   skadi: 'adc',

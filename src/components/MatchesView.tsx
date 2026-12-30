@@ -3,16 +3,20 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Edit3,
+  Loader2,
   Plus,
   RotateCcw,
   Save,
+  Send,
   Trash2,
   Trophy,
   X,
 } from 'lucide-react';
 import { CHAMPIONS, getChampion } from '../data/champions';
 import { parseDurationSeconds } from '../lib/stats';
+import { downloadMatchCardPng, sendMatchCardApi } from '../lib/telegram';
 import type {
   EnemyMatchStat,
   LaneRole,
@@ -26,6 +30,7 @@ import type {
 } from '../types';
 import { LANE_ORDER, ROLE_SHORT } from '../types';
 import { ChampionBadge } from './ChampionBadge';
+import { ChampionStatsPanel } from './ChampionStatsPanel';
 import { PlayerAvatar } from './PlayerAvatar';
 import { RoleIcon } from './RoleIcon';
 
@@ -33,7 +38,10 @@ interface MatchesViewProps {
   matches: MatchResultRecord[];
   players: PlayerProfile[];
   isAdmin: boolean;
-  onSaveMatch: (match: MatchResultRecord) => Promise<{ ok: boolean; message?: string }>;
+  onSaveMatch: (
+    match: MatchResultRecord,
+    options?: { sendCardToTelegram?: boolean }
+  ) => Promise<{ ok: boolean; message?: string; cardSent?: boolean; cardMessage?: string }>;
   onDeleteMatch: (id: string) => Promise<{ ok: boolean; message?: string }>;
   onOpenPlayer: (id: string) => void;
 }
@@ -625,6 +633,7 @@ export function MatchesView({
   onOpenPlayer,
 }: MatchesViewProps) {
   const [expandedId, setExpandedId] = useState<string | null>(matches[0]?.id || null);
+  const [sectionTab, setSectionTab] = useState<'matches' | 'champions'>('matches');
   const [viewMapIndexByMatch, setViewMapIndexByMatch] = useState<Record<string, number>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<MatchFormDraft>(() => createBlankDraft(players));
@@ -633,6 +642,10 @@ export function MatchesView({
   );
   const [restoredNotice, setRestoredNotice] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [sendCardOnSave, setSendCardOnSave] = useState(false);
+  const [downloadingCardId, setDownloadingCardId] = useState<string | null>(null);
+  const [sendingCardId, setSendingCardId] = useState<string | null>(null);
+  const [cardNotice, setCardNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const skipPersistOnce = useRef(false);
 
@@ -914,7 +927,8 @@ export function MatchesView({
 
     setSaving(true);
     setErrorText(null);
-    const res = await onSaveMatch(payload);
+    const shouldSendCard = sendCardOnSave;
+    const res = await onSaveMatch(payload, { sendCardToTelegram: shouldSendCard });
     setSaving(false);
     if (!res.ok) {
       setErrorText(res.message || 'Не удалось сохранить матч');
@@ -924,9 +938,42 @@ export function MatchesView({
     clearStoredDraft();
     setHasSavedDraft(false);
     setRestoredNotice(false);
+    setSendCardOnSave(false);
     setExpandedId(payload.id);
     setViewMapIndexByMatch((prev) => ({ ...prev, [payload.id]: 0 }));
     setModalOpen(false);
+    if (shouldSendCard && res.cardMessage) {
+      setCardNotice({ kind: res.cardSent ? 'ok' : 'error', text: res.cardMessage });
+    }
+  };
+
+  const showCardNotice = (kind: 'ok' | 'error', text: string) => {
+    setCardNotice({ kind, text });
+    window.setTimeout(() => {
+      setCardNotice((prev) => (prev && prev.text === text ? null : prev));
+    }, 5000);
+  };
+
+  const handleDownloadCard = async (match: MatchResultRecord) => {
+    if (downloadingCardId) return;
+    setDownloadingCardId(match.id);
+    const res = await downloadMatchCardPng(match.id, match.opponent);
+    setDownloadingCardId(null);
+    if (!res.ok) {
+      showCardNotice('error', res.message || 'Не удалось скачать PNG-карточку');
+    }
+  };
+
+  const handleSendCard = async (match: MatchResultRecord) => {
+    if (!isAdmin || sendingCardId) return;
+    setSendingCardId(match.id);
+    const res = await sendMatchCardApi(match.id);
+    setSendingCardId(null);
+    if (!res.ok) {
+      showCardNotice('error', res.message || 'Не удалось отправить карточку в Telegram');
+      return;
+    }
+    showCardNotice('ok', res.message || 'Карточка матча отправлена в чат команды');
   };
 
   const handleDelete = async (id: string) => {
@@ -939,47 +986,95 @@ export function MatchesView({
 
   return (
     <div className="space-y-5 sm:space-y-7">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3 pb-3 border-b border-[#262A30]">
-        <div className="inline-flex items-baseline gap-3">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.04em] uppercase text-[#ECEFF2]">
-            Матчи
-          </h1>
-          {matches.length > 0 && (
-            <span className="text-xs font-mono tabular-nums text-[#8E95A0]">
-              <span className="text-[#C6F02B]">{winsCount}W</span>
-              <span className="mx-1 text-[#3A404A]">/</span>
-              <span className="text-rose-400">{lossesCount}L</span>
-            </span>
+      {/* Header + Sub-navigation */}
+      <div>
+        <div className="flex flex-wrap items-end justify-between gap-3 pb-3 border-b border-[#262A30]">
+          <div className="inline-flex items-baseline gap-3">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.04em] uppercase text-[#ECEFF2]">
+              Матчи
+            </h1>
+            {matches.length > 0 && (
+              <span className="text-xs font-mono tabular-nums text-[#8E95A0]">
+                <span className="text-[#C6F02B]">{winsCount}W</span>
+                <span className="mx-1 text-[#3A404A]">/</span>
+                <span className="text-rose-400">{lossesCount}L</span>
+              </span>
+            )}
+          </div>
+
+          {isAdmin && (
+            <div className="flex items-center gap-2">
+              {hasSavedDraft && (
+                <button
+                  type="button"
+                  onClick={() => openCreateOrResume(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-semibold uppercase tracking-[0.06em] text-amber-300 border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 rounded-[2px] transition-colors"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Черновик</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openCreateOrResume(false)}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-[11px] font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Добавить матч</span>
+              </button>
+            </div>
           )}
         </div>
 
-        {isAdmin && (
-          <div className="flex items-center gap-2">
-            {hasSavedDraft && (
-              <button
-                type="button"
-                onClick={() => openCreateOrResume(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-semibold uppercase tracking-[0.06em] text-amber-300 border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 rounded-[2px] transition-colors"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>Черновик</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => openCreateOrResume(false)}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-[11px] font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Добавить матч</span>
-            </button>
-          </div>
-        )}
+        {/* Sub-navigation: Matches vs Champion Analytics */}
+        <div className="flex items-center justify-center gap-5 sm:gap-10 border-b border-[#262A30]">
+          <button
+            type="button"
+            onClick={() => setSectionTab('matches')}
+            className={`py-3 text-[10px] sm:text-[11px] font-mono font-semibold uppercase tracking-[0.04em] sm:tracking-[0.08em] leading-none border-b-2 -mb-px whitespace-nowrap shrink-0 text-center transition-colors ${
+              sectionTab === 'matches'
+                ? 'border-[#C6F02B] text-[#ECEFF2]'
+                : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
+            }`}
+          >
+            История матчей
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionTab('champions')}
+            className={`py-3 text-[10px] sm:text-[11px] font-mono font-semibold uppercase tracking-[0.04em] sm:tracking-[0.08em] leading-none border-b-2 -mb-px whitespace-nowrap shrink-0 text-center transition-colors ${
+              sectionTab === 'champions'
+                ? 'border-[#C6F02B] text-[#ECEFF2]'
+                : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
+            }`}
+          >
+            Статистика чемпионов
+          </button>
+        </div>
       </div>
 
+      {cardNotice && (
+        <div
+          className={`px-4 py-2.5 rounded-[2px] border flex items-center justify-between gap-3 text-xs ${
+            cardNotice.kind === 'ok'
+              ? 'bg-[#C6F02B]/10 border-[#C6F02B]/35 text-[#ECEFF2]'
+              : 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+          }`}
+        >
+          <span>{cardNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setCardNotice(null)}
+            aria-label="Скрыть уведомление"
+            className="text-[#8E95A0] hover:text-[#ECEFF2]"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Persistent unsaved draft banner */}
-      {isAdmin && hasSavedDraft && !modalOpen && (
+      {isAdmin && hasSavedDraft && !modalOpen && sectionTab === 'matches' && (
         <div className="px-4 py-3 rounded-[2px] bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-amber-100">
             Есть несохранённый черновик матча — вы можете продолжить заполнение.
@@ -1003,8 +1098,9 @@ export function MatchesView({
         </div>
       )}
 
-      {/* Matches List */}
-      {matches.length === 0 ? (
+      {sectionTab === 'champions' ? (
+        <ChampionStatsPanel matches={matches} />
+      ) : matches.length === 0 ? (
         <div className="bg-[#15181C] border border-[#262A30] rounded-[2px] px-5 py-12 text-center space-y-2">
           <Trophy className="w-8 h-8 text-[#5F6670] mx-auto" />
           <div className="text-sm font-medium text-[#D4D8DD]">
@@ -1054,11 +1150,11 @@ export function MatchesView({
                 key={match.id}
                 className="bg-[#15181C] border border-[#262A30] rounded-[2px] overflow-hidden"
               >
-                <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3 hover:bg-[#1A1D21] transition-colors">
+                <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 hover:bg-[#1A1D21] transition-colors">
                   <button
                     type="button"
                     onClick={() => setExpandedId(expanded ? null : match.id)}
-                    className="flex-1 min-w-0 flex items-center gap-3.5 sm:gap-5 text-left"
+                    className="flex-1 min-w-0 flex items-center gap-3 sm:gap-5 text-left"
                   >
                     <div
                       className={`w-14 h-12 rounded-[2px] border flex flex-col items-center justify-center shrink-0 font-mono ${
@@ -1119,26 +1215,58 @@ export function MatchesView({
                     </span>
                   </button>
 
-                  {isAdmin && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(match)}
-                        aria-label="Редактировать матч"
-                        className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[#D4D8DD] hover:text-[#ECEFF2]"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(match.id)}
-                        aria-label="Удалить матч"
-                        className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#111315] hover:border-rose-500/40 hover:bg-rose-500/10 text-[#8E95A0] hover:text-rose-400"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex items-center justify-end gap-1.5 sm:gap-1 shrink-0 pt-2 border-t border-[#1E2227] sm:pt-0 sm:border-t-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadCard(match)}
+                      disabled={downloadingCardId === match.id}
+                      title="Скачать PNG-карточку матча"
+                      aria-label="Скачать PNG-карточку матча"
+                      className="h-8 px-2.5 sm:px-2 inline-flex items-center gap-1 rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#D4D8DD] hover:text-[#ECEFF2] disabled:opacity-50"
+                    >
+                      {downloadingCardId === match.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>PNG</span>
+                    </button>
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleSendCard(match)}
+                          disabled={sendingCardId === match.id}
+                          title="Отправить PNG-карточку в чат Telegram"
+                          aria-label="Отправить PNG-карточку в чат Telegram"
+                          className="h-8 px-2.5 sm:px-2 inline-flex items-center gap-1 rounded-[2px] border border-[#C6F02B]/35 bg-[#C6F02B]/10 hover:bg-[#C6F02B]/20 hover:border-[#C6F02B]/60 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#C6F02B] disabled:opacity-50"
+                        >
+                          {sendingCardId === match.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          <span>В чат</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(match)}
+                          aria-label="Редактировать матч"
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[#D4D8DD] hover:text-[#ECEFF2]"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(match.id)}
+                          aria-label="Удалить матч"
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#111315] hover:border-rose-500/40 hover:bg-rose-500/10 text-[#8E95A0] hover:text-rose-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {expanded && (
@@ -2195,21 +2323,33 @@ export function MatchesView({
                 <span>Очистить черновик</span>
               </button>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCloseKeepDraft}
-                  className="px-4 py-2 text-xs font-medium text-[#D4D8DD] hover:text-[#ECEFF2] rounded-[2px]"
-                >
-                  Закрыть (сохранить черновик)
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-5 py-2 text-xs font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] disabled:opacity-60"
-                >
-                  {saving ? 'Сохраняю…' : 'Сохранить матч'}
-                </button>
+              <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3">
+                <label className="inline-flex items-center gap-2 text-xs text-[#D4D8DD] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={sendCardOnSave}
+                    onChange={(e) => setSendCardOnSave(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded-[2px] border border-[#3A404A] bg-[#111315] accent-[#C6F02B]"
+                  />
+                  <span>Отправить PNG в Telegram</span>
+                </label>
+                <div className="flex items-center justify-between sm:justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCloseKeepDraft}
+                    className="px-3 sm:px-4 py-2 text-xs font-medium text-[#D4D8DD] hover:text-[#ECEFF2] rounded-[2px]"
+                  >
+                    <span className="sm:hidden">В черновик</span>
+                    <span className="hidden sm:inline">Закрыть (сохранить черновик)</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 sm:px-5 py-2 text-xs font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {saving ? 'Сохраняю…' : 'Сохранить матч'}
+                  </button>
+                </div>
               </div>
             </div>
           </form>

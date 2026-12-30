@@ -18,6 +18,7 @@ import type {
   PlayerMatchStat,
   TeamSide,
 } from './src/types.ts';
+import { renderMatchCardPng } from './matchCardImage.ts';
 import { renderTierListPng } from './tierListImage.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -80,6 +81,17 @@ interface KnownPlayer {
   aliases: string[];
 }
 
+interface RosterPlayerEntry {
+  id: string;
+  nickname: string;
+  role: RoleValue;
+  isSub: boolean;
+  isCaptain?: boolean;
+  bio?: string;
+  joinedAt?: string;
+  aliases?: string[];
+}
+
 const KNOWN_ROSTER: KnownPlayer[] = [
   {
     id: 'vers1ya',
@@ -96,11 +108,11 @@ const KNOWN_ROSTER: KnownPlayer[] = [
     aliases: ['vhn'],
   },
   {
-    id: 'utakejgigotroll',
-    nickname: 'u take jg i go troll',
-    displayLabel: 'Jungle | u take jg i go troll',
+    id: 'aphalin',
+    nickname: 'Aphalin',
+    displayLabel: 'Jungle | Aphalin',
     role: 'jungle',
-    aliases: ['utakejgigotroll', 'u take jg i go troll', 'gotroll', 'jg'],
+    aliases: ['aphalin'],
   },
   {
     id: 'levimtvshow',
@@ -132,25 +144,90 @@ const KNOWN_ROSTER: KnownPlayer[] = [
   },
 ];
 
+const DEFAULT_ROSTER_ENTRIES: RosterPlayerEntry[] = KNOWN_ROSTER.map((p) => {
+  const def = DEFAULT_PLAYERS.find((d) => d.id === p.id);
+  return {
+    id: p.id,
+    nickname: def?.nickname || p.nickname,
+    role: p.role,
+    isSub: def ? def.isSub : p.role === 'sub',
+    isCaptain: Boolean(def?.isCaptain),
+    bio: def?.bio || '',
+    aliases: [...p.aliases],
+  };
+});
+
+const ROLE_DISPLAY_LABEL: Record<RoleValue, string> = {
+  top: 'Top',
+  jungle: 'Jungle',
+  mid: 'Mid',
+  adc: 'Adc',
+  sup: 'Sup',
+  sub: 'Sub',
+  flex: 'Flex',
+};
+
+const ROLE_SORT_ORDER: Record<RoleValue, number> = {
+  top: 0,
+  jungle: 1,
+  mid: 2,
+  adc: 3,
+  sup: 4,
+  sub: 5,
+  flex: 6,
+};
+
+function rosterEntryToKnownPlayer(entry: RosterPlayerEntry): KnownPlayer {
+  const fallback = KNOWN_ROSTER.find((p) => p.id === entry.id);
+  const effectiveRole: RoleValue =
+    entry.role === 'sub' ? 'sub' : entry.role;
+  const rolePrefix =
+    effectiveRole === 'sub'
+      ? 'Sub'
+      : ROLE_DISPLAY_LABEL[effectiveRole] || 'Flex';
+  const aliasSet = new Set<string>([
+    entry.id.toLowerCase(),
+    entry.nickname.toLowerCase(),
+    ...(fallback?.aliases || []),
+    ...(Array.isArray(entry.aliases) ? entry.aliases.map((a) => a.toLowerCase()) : []),
+  ]);
+  return {
+    id: entry.id,
+    nickname: entry.nickname,
+    displayLabel: `${rolePrefix} | ${entry.nickname}`,
+    role: effectiveRole,
+    aliases: Array.from(aliasSet).filter(Boolean),
+  };
+}
+
+function getActiveRosterEntries(): RosterPlayerEntry[] {
+  const list =
+    Array.isArray(syncStore.roster) && syncStore.roster.length > 0
+      ? syncStore.roster
+      : DEFAULT_ROSTER_ENTRIES;
+  return [...list].sort((a, b) => {
+    if (Boolean(a.isSub) !== Boolean(b.isSub)) return a.isSub ? 1 : -1;
+    const ra = ROLE_SORT_ORDER[a.role] ?? 9;
+    const rb = ROLE_SORT_ORDER[b.role] ?? 9;
+    if (ra !== rb) return ra - rb;
+    return a.nickname.localeCompare(b.nickname, 'ru');
+  });
+}
+
+function getActiveRoster(): KnownPlayer[] {
+  return getActiveRosterEntries().map(rosterEntryToKnownPlayer);
+}
+
 function formatAuthProfileLabel(link: {
   playerId?: string;
   role: RoleValue;
   nickname: string;
 }): string {
   if (link.playerId) {
-    const matched = KNOWN_ROSTER.find((p) => p.id === link.playerId);
+    const matched = getActiveRoster().find((p) => p.id === link.playerId);
     if (matched) return matched.displayLabel;
   }
-  const roleNames: Record<RoleValue, string> = {
-    top: 'Top',
-    jungle: 'Jungle',
-    mid: 'Mid',
-    adc: 'Adc',
-    sup: 'Sup',
-    sub: 'Mid',
-    flex: 'Flex',
-  };
-  return `${roleNames[link.role]} | ${link.nickname}`;
+  return `${ROLE_DISPLAY_LABEL[link.role] || 'Flex'} | ${link.nickname}`;
 }
 
 const IN_EMOJIS = new Set([
@@ -322,6 +399,7 @@ interface NotifSubscriber {
 
 interface SyncStore {
   lastUpdateId: number;
+  roster?: RosterPlayerEntry[];
   playerLinks: Record<string, PlayerLink>;
   lobbies: Record<string, TrackedLobby>;
   playerTiers: Record<string, StoredPlayerTiers>;
@@ -356,9 +434,59 @@ const VALID_EVENT_CATEGORIES = new Set<EventCategory>([
 const VALID_MEDALS = new Set<MatchMedal>(['none', 'MVP', 'SVP']);
 const VALID_GRADES = new Set<MatchGrade>(['none', 'S', 'A']);
 
+const PLAYER_ID_RE = /^[a-zA-Z0-9_-]{2,40}$/;
+const FORBIDDEN_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+const JOINED_AT_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_ROSTER_SIZE = 30;
+
+function isSafePlayerId(id: string): boolean {
+  return PLAYER_ID_RE.test(id) && !FORBIDDEN_IDS.has(id);
+}
+
+function sanitizeRosterEntries(raw: unknown): RosterPlayerEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RosterPlayerEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= MAX_ROSTER_SIZE) break;
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const id = typeof r.id === 'string' ? r.id.trim().toLowerCase() : '';
+    if (!isSafePlayerId(id) || seen.has(id)) continue;
+    const nickname = typeof r.nickname === 'string' ? r.nickname.trim().slice(0, 40) : '';
+    if (!nickname) continue;
+    const roleRaw = typeof r.role === 'string' ? r.role.trim().toLowerCase() : '';
+    if (!VALID_ROLES.has(roleRaw)) continue;
+    const joinedRaw =
+      typeof r.joinedAt === 'string' && JOINED_AT_RE.test(r.joinedAt.trim())
+        ? r.joinedAt.trim()
+        : undefined;
+    const bioRaw = typeof r.bio === 'string' ? r.bio.trim().slice(0, 300) : undefined;
+    const aliases = Array.isArray(r.aliases)
+      ? r.aliases
+          .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+          .map((a) => a.trim().toLowerCase().slice(0, 40))
+          .slice(0, 8)
+      : undefined;
+    seen.add(id);
+    out.push({
+      id,
+      nickname,
+      role: roleRaw as RoleValue,
+      isSub: Boolean(r.isSub) || roleRaw === 'sub',
+      ...(r.isCaptain ? { isCaptain: true } : {}),
+      ...(bioRaw ? { bio: bioRaw } : {}),
+      ...(joinedRaw ? { joinedAt: joinedRaw } : {}),
+      ...(aliases && aliases.length > 0 ? { aliases } : {}),
+    });
+  }
+  return out;
+}
+
 function createEmptyStore(): SyncStore {
   return {
     lastUpdateId: 0,
+    roster: [],
     playerLinks: {},
     lobbies: {},
     playerTiers: {},
@@ -385,8 +513,8 @@ function sanitizePlayerMatchStats(rawStats: unknown, durMin: number): PlayerMatc
   for (const item of rawStats) {
     if (!item || typeof item !== 'object') continue;
     const s = item as Record<string, unknown>;
-    const pid = typeof s.playerId === 'string' ? s.playerId.trim() : '';
-    if (!KNOWN_ROSTER.some((p) => p.id === pid) || seenPlayers.has(pid)) continue;
+    const pid = typeof s.playerId === 'string' ? s.playerId.trim().toLowerCase() : '';
+    if (!isSafePlayerId(pid) || seenPlayers.has(pid)) continue;
     seenPlayers.add(pid);
     const roleVal =
       typeof s.role === 'string' && VALID_LANE_ROLES.has(s.role as LaneRole)
@@ -622,7 +750,7 @@ function sanitizeDraftSlotArray(raw: unknown, allowPlayerId = false): string[] {
       continue;
     }
     if (allowPlayerId) {
-      out.push(KNOWN_ROSTER.some((p) => p.id === clean) ? clean : '');
+      out.push(isSafePlayerId(clean) ? clean : '');
     } else {
       out.push(CHAMP_ID_RE.test(clean) ? clean : '');
     }
@@ -675,7 +803,19 @@ function parseSyncStore(raw: string): SyncStore {
   return parseSyncStoreStrict(raw) ?? createEmptyStore();
 }
 
-function parseSyncStoreObject(parsed: Partial<SyncStore>): SyncStore {
+function parseSyncStoreObject(
+  parsed: Partial<SyncStore>,
+  extraRosterIds?: Iterable<string>
+): SyncStore {
+    const parsedRoster = sanitizeRosterEntries(parsed.roster);
+    const activeIds = new Set(
+      (parsedRoster.length > 0 ? parsedRoster : DEFAULT_ROSTER_ENTRIES).map((p) => p.id)
+    );
+    if (extraRosterIds) {
+      for (const id of extraRosterIds) {
+        if (isSafePlayerId(id)) activeIds.add(id);
+      }
+    }
     const playerLinks: Record<string, PlayerLink> = {};
     if (parsed.playerLinks && typeof parsed.playerLinks === 'object') {
       for (const [k, v] of Object.entries(parsed.playerLinks)) {
@@ -683,9 +823,11 @@ function parseSyncStoreObject(parsed: Partial<SyncStore>): SyncStore {
         const entry = v as Partial<PlayerLink>;
         if (typeof entry.nickname !== 'string' || typeof entry.role !== 'string') continue;
         if (!VALID_ROLES.has(entry.role)) continue;
+        const pid = typeof entry.playerId === 'string' ? entry.playerId.slice(0, 40) : '';
+        if (pid && !activeIds.has(pid)) continue;
         playerLinks[k] = {
           tgUserKey: k,
-          playerId: typeof entry.playerId === 'string' ? entry.playerId.slice(0, 40) : '',
+          playerId: pid,
           nickname: entry.nickname.slice(0, 40),
           role: entry.role as RoleValue,
           tgName: typeof entry.tgName === 'string' ? entry.tgName.slice(0, 40) : '',
@@ -749,7 +891,7 @@ function parseSyncStoreObject(parsed: Partial<SyncStore>): SyncStore {
     const playerTiers: Record<string, StoredPlayerTiers> = {};
     if (parsed.playerTiers && typeof parsed.playerTiers === 'object') {
       for (const [pid, val] of Object.entries(parsed.playerTiers)) {
-        if (!KNOWN_ROSTER.some((p) => p.id === pid) || !val || typeof val !== 'object') continue;
+        if (!activeIds.has(pid) || !val || typeof val !== 'object') continue;
         const t = val as Partial<StoredPlayerTiers>;
         const seen = new Set<string>();
         playerTiers[pid] = {
@@ -830,6 +972,7 @@ function parseSyncStoreObject(parsed: Partial<SyncStore>): SyncStore {
         typeof parsed.lastUpdateId === 'number' && Number.isFinite(parsed.lastUpdateId)
           ? parsed.lastUpdateId
           : 0,
+      roster: parsedRoster,
       playerLinks,
       lobbies,
       playerTiers,
@@ -893,6 +1036,9 @@ async function hydrateSyncStoreFromRedis(): Promise<boolean> {
           return false;
         }
         syncStore.lastUpdateId = Math.max(syncStore.lastUpdateId, remote.lastUpdateId);
+        if (remote.roster && remote.roster.length > 0 && (!syncStore.roster || syncStore.roster.length === 0)) {
+          syncStore.roster = remote.roster;
+        }
         syncStore.playerLinks = { ...remote.playerLinks, ...syncStore.playerLinks };
         syncStore.lobbies = { ...remote.lobbies, ...syncStore.lobbies };
         for (const [pid, remoteTiers] of Object.entries(remote.playerTiers)) {
@@ -1155,7 +1301,7 @@ function matchRosterByTgProfile(user: {
     typeof user.username === 'string' ? user.username.trim().toLowerCase().replace(/^@/, '') : '',
   ].filter(Boolean);
 
-  for (const player of KNOWN_ROSTER) {
+  for (const player of getActiveRoster()) {
     for (const c of candidates) {
       if (player.aliases.some((alias) => c === alias || c.includes(alias))) {
         return player;
@@ -1221,21 +1367,16 @@ function normalizeTgUsername(raw: unknown): string | undefined {
 }
 
 function buildRegistrationStep1Keyboard() {
-  return {
-    inline_keyboard: [
-      [{ text: 'Top | Vers1ya', callback_data: 'reg:pick:vers1ya' }],
-      [{ text: 'Jungle | Vhn', callback_data: 'reg:pick:vhn' }],
-      [{ text: 'Jungle | u take jg i go troll', callback_data: 'reg:pick:utakejgigotroll' }],
-      [
-        { text: 'Mid | LevimTVSHOW', callback_data: 'reg:pick:levimtvshow' },
-        { text: 'Mid | BrasL', callback_data: 'reg:pick:brasl' },
-      ],
-      [
-        { text: 'Adc | Skadi', callback_data: 'reg:pick:skadi' },
-        { text: 'Sup | TurboPudge2007', callback_data: 'reg:pick:turbopudge2007' },
-      ],
-    ],
-  };
+  const roster = getActiveRoster();
+  const rows: { text: string; callback_data: string }[][] = [];
+  for (let i = 0; i < roster.length; i += 2) {
+    const row = roster.slice(i, i + 2).map((p) => ({
+      text: p.displayLabel,
+      callback_data: `reg:pick:${p.id}`,
+    }));
+    rows.push(row);
+  }
+  return { inline_keyboard: rows };
 }
 
 function buildRegistrationStep2Keyboard(playerId: string) {
@@ -1828,7 +1969,7 @@ async function sendPlayerProfileCard(
   fallbackNickname?: string,
   fallbackRole?: RoleValue
 ): Promise<void> {
-  const known = KNOWN_ROSTER.find((p) => p.id === playerId);
+  const known = getActiveRoster().find((p) => p.id === playerId);
   const defaultPlayer = DEFAULT_PLAYERS.find((p) => p.id === playerId);
   const overrideTiers = syncStore.playerTiers[playerId];
   const tiers = overrideTiers
@@ -2312,7 +2453,7 @@ async function handleTelegramUpdate(
             resolvedNickname = matchedLink.nickname;
             resolvedRole = matchedLink.role;
           } else {
-            const byAlias = KNOWN_ROSTER.find((p) =>
+            const byAlias = getActiveRoster().find((p) =>
               p.aliases.some((a) => handle === a || (a.length >= 4 && handle.includes(a)))
             );
             if (byAlias) {
@@ -2328,7 +2469,7 @@ async function handleTelegramUpdate(
       if (!resolvedPlayerId) {
         const needle = rawArg.replace(/^@/, '').toLowerCase();
         if (needle && !botHandles.has(needle)) {
-          const byRoster = KNOWN_ROSTER.find(
+          const byRoster = getActiveRoster().find(
             (p) =>
               p.id.toLowerCase() === needle ||
               p.nickname.toLowerCase() === needle ||
@@ -2673,7 +2814,7 @@ async function handleTelegramUpdate(
       }
 
       if (regPickMatch) {
-        const player = KNOWN_ROSTER.find((p) => p.id === regPickMatch[1]);
+        const player = getActiveRoster().find((p) => p.id === regPickMatch[1]);
         if (!player) {
           await telegramApiCall(token, 'answerCallbackQuery', { callback_query_id: cb.id });
           return;
@@ -2706,7 +2847,7 @@ async function handleTelegramUpdate(
       }
 
       // regConfirmMatch
-      const player = KNOWN_ROSTER.find((p) => p.id === regConfirmMatch![1]);
+      const player = getActiveRoster().find((p) => p.id === regConfirmMatch![1]);
       if (!player) {
         await telegramApiCall(token, 'answerCallbackQuery', { callback_query_id: cb.id });
         return;
@@ -2807,7 +2948,7 @@ async function handleTelegramUpdate(
     if (roleMatch) {
       const role = roleMatch[1] as RoleValue;
       const identity = resolveTgIdentity(userKey, cb.from, role);
-      const rosterPlayer = KNOWN_ROSTER.find((p) => p.role === role);
+      const rosterPlayer = getActiveRoster().find((p) => p.role === role);
       const currentOwner = rosterPlayer ? findLinkByPlayerId(rosterPlayer.id) : null;
 
       // Remember this role link automatically if unbound and slot is free
@@ -3120,7 +3261,12 @@ async function createServer() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '256kb' }));
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+  app.use(express.json({ limit: '1mb' }));
 
   await hydrateSyncStoreFromRedis();
 
@@ -3313,6 +3459,149 @@ async function createServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/roster', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+    }
+    res.json({
+      ok: true,
+      roster: getActiveRosterEntries(),
+      custom: Array.isArray(syncStore.roster) && syncStore.roster.length > 0,
+    });
+  });
+
+  app.post('/api/roster', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ ok: false, message: 'Требуется вход через Google' });
+      return;
+    }
+    if (user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({ ok: false, message: 'Только администратор может изменять состав' });
+      return;
+    }
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+    if (!body) {
+      res.status(400).json({ ok: false, message: 'Некорректные данные игрока' });
+      return;
+    }
+
+    const id = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
+    const nickname = typeof body.nickname === 'string' ? body.nickname.trim().slice(0, 40) : '';
+    const roleRaw = typeof body.role === 'string' ? body.role.trim().toLowerCase() : '';
+    if (!isSafePlayerId(id) || !nickname || !VALID_ROLES.has(roleRaw)) {
+      res.status(400).json({ ok: false, message: 'Укажите корректные ID (латиница), ник и роль' });
+      return;
+    }
+
+    const current = getActiveRosterEntries();
+    const existingIdx = current.findIndex((p) => p.id === id);
+    if (existingIdx < 0 && current.length >= MAX_ROSTER_SIZE) {
+      res.status(400).json({ ok: false, message: `Максимум ${MAX_ROSTER_SIZE} игроков в составе` });
+      return;
+    }
+
+    const joinedAt =
+      typeof body.joinedAt === 'string' && JOINED_AT_RE.test(body.joinedAt.trim())
+        ? body.joinedAt.trim()
+        : undefined;
+    const bio = typeof body.bio === 'string' ? body.bio.trim().slice(0, 300) : undefined;
+    const existingAliases = existingIdx >= 0 ? current[existingIdx].aliases : undefined;
+
+    const entry: RosterPlayerEntry = {
+      id,
+      nickname,
+      role: roleRaw as RoleValue,
+      isSub: Boolean(body.isSub) || roleRaw === 'sub',
+      ...(body.isCaptain ? { isCaptain: true } : {}),
+      ...(bio ? { bio } : {}),
+      ...(joinedAt ? { joinedAt } : {}),
+      ...(existingAliases && existingAliases.length > 0 ? { aliases: existingAliases } : {}),
+    };
+
+    const next = [...current];
+    if (existingIdx >= 0) {
+      next[existingIdx] = entry;
+    } else {
+      next.push(entry);
+    }
+    syncStore.roster = next;
+
+    // Keep linked player nickname/role synchronized in bot
+    for (const link of Object.values(syncStore.playerLinks)) {
+      if (link.playerId === id) {
+        link.nickname = entry.nickname;
+        link.role = entry.role;
+        link.updatedAt = new Date().toISOString();
+      }
+    }
+
+    persistNow();
+    res.json({ ok: true, player: entry, roster: getActiveRosterEntries() });
+  });
+
+  app.delete('/api/roster/:playerId', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ ok: false, message: 'Требуется вход через Google' });
+      return;
+    }
+    if (user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({ ok: false, message: 'Только администратор может удалять игроков' });
+      return;
+    }
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+
+    const playerId = typeof req.params.playerId === 'string' ? req.params.playerId.trim().toLowerCase() : '';
+    const current = getActiveRosterEntries();
+    if (!current.some((p) => p.id === playerId)) {
+      res.status(404).json({ ok: false, message: 'Игрок не найден в составе' });
+      return;
+    }
+    if (current.length <= 1) {
+      res.status(400).json({ ok: false, message: 'В составе должен остаться хотя бы один игрок' });
+      return;
+    }
+
+    syncStore.roster = current.filter((p) => p.id !== playerId);
+    delete syncStore.playerTiers[playerId];
+
+    // Remove playerLinks & invalidate sessions belonging to deleted player
+    const removedKeys = new Set<string>();
+    for (const [k, link] of Object.entries(syncStore.playerLinks)) {
+      if (link.playerId === playerId) {
+        removedKeys.add(k);
+        delete syncStore.playerLinks[k];
+      }
+    }
+    if (removedKeys.size > 0) {
+      for (const [hash, sess] of Object.entries(syncStore.tgSessions)) {
+        if (removedKeys.has(sess.tgUserKey)) {
+          delete syncStore.tgSessions[hash];
+        }
+      }
+    }
+
+    persistNow();
+    res.json({ ok: true, roster: getActiveRosterEntries() });
+  });
+
   app.get('/api/players/tiers', async (_req, res) => {
     res.set('Cache-Control', 'no-store');
     if (getUpstashConfig() && !redisHydrated) {
@@ -3323,18 +3612,17 @@ async function createServer() {
 
   // Only the verified admin OR the player linked to this profile (via Google or Telegram session) can update its tier list
   app.post('/api/players/:playerId/tiers', async (req, res) => {
-    const playerId = typeof req.params.playerId === 'string' ? req.params.playerId.trim() : '';
-    if (!KNOWN_ROSTER.some((p) => p.id === playerId)) {
-      res.status(404).json({ ok: false, message: 'Профиль игрока не найден' });
-      return;
-    }
-
+    const playerId = typeof req.params.playerId === 'string' ? req.params.playerId.trim().toLowerCase() : '';
     if (getUpstashConfig() && !redisHydrated) {
       await hydrateSyncStoreFromRedis();
       if (!redisHydrated) {
         res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
         return;
       }
+    }
+    if (!getActiveRoster().some((p) => p.id === playerId)) {
+      res.status(404).json({ ok: false, message: 'Профиль игрока не найден' });
+      return;
     }
 
     let authorized = false;
@@ -3412,6 +3700,92 @@ async function createServer() {
     res.json({ ok: true, playerId, tiers: next });
   });
 
+  function buildMatchCardCaptionHtml(match: MatchResultRecord, playerNames: Map<string, string>): string {
+    const isWin = match.result === 'win';
+    const formatRu =
+      match.format === 'BO1'
+        ? 'БО1'
+        : match.format === 'BO3'
+          ? 'БО3'
+          : match.format === 'BO5'
+            ? 'БО5'
+            : match.format;
+    const score = match.score || `${match.scoreOur ?? 0}:${match.scoreEnemy ?? 0}`;
+    const lines: string[] = [
+      `${isWin ? '🏆' : '⚔️'} <b>Iron Mantis vs ${escapeHtml(match.opponent || 'Соперник')}</b>`,
+      `Итог: <b>${isWin ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}</b> · <b>${escapeHtml(score)}</b> (${escapeHtml(formatRu)})`,
+    ];
+    if (match.tournament?.trim()) {
+      lines.push(`Турнир: ${escapeHtml(match.tournament.trim())}`);
+    }
+    const { dateStr, timeStr } = formatMskDateAndTime(match.playedAt);
+    if (dateStr) {
+      lines.push(`Дата: ${escapeHtml(dateStr)}${timeStr ? ` · ${escapeHtml(timeStr)} МСК` : ''}`);
+    }
+
+    const maps = Array.isArray(match.maps) && match.maps.length > 0
+      ? match.maps
+      : [{ mapNumber: 1, playerStats: match.playerStats || [] }];
+    const mvps: string[] = [];
+    for (const m of maps) {
+      for (const ps of m.playerStats || []) {
+        if (ps.medal === 'MVP' || ps.medal === 'SVP') {
+          const nick = playerNames.get(ps.playerId) || ps.playerId;
+          const prefix = maps.length > 1 ? `К${m.mapNumber} ` : '';
+          mvps.push(`${prefix}${ps.medal}: <b>${escapeHtml(nick)}</b> (${ps.kills}/${ps.deaths}/${ps.assists})`);
+        }
+      }
+    }
+    if (mvps.length > 0) {
+      lines.push('', ...mvps.slice(0, 5));
+    }
+    return lines.join('\n');
+  }
+
+  async function sendMatchCardToTeamChat(
+    match: MatchResultRecord
+  ): Promise<{ ok: boolean; message: string }> {
+    const creds = getTelegramCredentials();
+    if (!creds.configured) {
+      return {
+        ok: false,
+        message: 'Telegram не настроен на сервере (нужны TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID)',
+      };
+    }
+    try {
+      const roster = getActiveRoster();
+      const playerNames = new Map<string, string>(roster.map((p) => [p.id, p.nickname]));
+      const pngBuffer = await renderMatchCardPng(
+        match,
+        roster.map((p) => ({ id: p.id, nickname: p.nickname, role: p.role }))
+      );
+      const captionHtml = buildMatchCardCaptionHtml(match, playerNames);
+      const safeFileSlug = (match.opponent || 'match')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || 'match';
+      const photoRes = await sendTelegramPhoto(
+        creds.token,
+        creds.chatId,
+        pngBuffer,
+        captionHtml,
+        `iron-mantis-${safeFileSlug}.png`
+      );
+      if (!photoRes.ok) {
+        return {
+          ok: false,
+          message: photoRes.description
+            ? `Ошибка Telegram: ${photoRes.description}`
+            : 'Не удалось отправить карточку в чат Telegram',
+        };
+      }
+      return { ok: true, message: 'Карточка матча отправлена в чат команды' };
+    } catch {
+      return { ok: false, message: 'Не удалось сформировать PNG-карточку матча' };
+    }
+  }
+
   // Public match results (read-only for everyone; write/delete strictly for admin)
   app.get('/api/matches', async (_req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -3422,6 +3796,73 @@ async function createServer() {
       (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime()
     );
     res.json({ ok: true, matches: list });
+  });
+
+  app.get('/api/matches/:id/card', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+    }
+    const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!MATCH_ID_RE.test(id)) {
+      res.status(400).json({ ok: false, message: 'Некорректный ID матча' });
+      return;
+    }
+    const match = Object.prototype.hasOwnProperty.call(syncStore.matches, id)
+      ? syncStore.matches[id]
+      : undefined;
+    if (!match) {
+      res.status(404).json({ ok: false, message: 'Матч не найден' });
+      return;
+    }
+    try {
+      const roster = getActiveRoster();
+      const pngBuffer = await renderMatchCardPng(
+        match,
+        roster.map((p) => ({ id: p.id, nickname: p.nickname, role: p.role }))
+      );
+      res.set('Content-Type', 'image/png');
+      res.send(pngBuffer);
+    } catch {
+      res.status(500).json({ ok: false, message: 'Не удалось сформировать PNG-карточку' });
+    }
+  });
+
+  app.post('/api/matches/:id/send-card', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ ok: false, message: 'Требуется вход через Google' });
+      return;
+    }
+    if (user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({ ok: false, message: 'Только администратор может отправлять карточки в Telegram' });
+      return;
+    }
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+    const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!MATCH_ID_RE.test(id)) {
+      res.status(400).json({ ok: false, message: 'Некорректный ID матча' });
+      return;
+    }
+    const match = Object.prototype.hasOwnProperty.call(syncStore.matches, id)
+      ? syncStore.matches[id]
+      : undefined;
+    if (!match) {
+      res.status(404).json({ ok: false, message: 'Матч не найден' });
+      return;
+    }
+    const sendRes = await sendMatchCardToTeamChat(match);
+    if (!sendRes.ok) {
+      res.status(502).json({ ok: false, message: sendRes.message });
+      return;
+    }
+    res.json({ ok: true, message: sendRes.message });
   });
 
   app.post('/api/matches', async (req, res) => {
@@ -3456,7 +3897,9 @@ async function createServer() {
       res.status(400).json({ ok: false, message: 'Укажите название или соперника' });
       return;
     }
-    const existing = syncStore.matches[clean.id];
+    const existing = Object.prototype.hasOwnProperty.call(syncStore.matches, clean.id)
+      ? syncStore.matches[clean.id]
+      : undefined;
     const nowIso = new Date().toISOString();
     const saved: MatchResultRecord = {
       ...clean,
@@ -3465,7 +3908,16 @@ async function createServer() {
     };
     syncStore.matches[saved.id] = saved;
     persistNow();
-    res.json({ ok: true, match: saved });
+
+    let cardSent: boolean | undefined;
+    let cardMessage: string | undefined;
+    if (body?.sendCardToTelegram === true) {
+      const sendRes = await sendMatchCardToTeamChat(saved);
+      cardSent = sendRes.ok;
+      cardMessage = sendRes.message;
+    }
+
+    res.json({ ok: true, match: saved, ...(cardSent !== undefined ? { cardSent, cardMessage } : {}) });
   });
 
   app.delete('/api/matches/:id', async (req, res) => {
@@ -3490,7 +3942,7 @@ async function createServer() {
       res.status(400).json({ ok: false, message: 'Некорректный ID матча' });
       return;
     }
-    if (syncStore.matches[id]) {
+    if (Object.prototype.hasOwnProperty.call(syncStore.matches, id)) {
       delete syncStore.matches[id];
       persistNow();
     }
@@ -3548,6 +4000,180 @@ async function createServer() {
     res.json({ ok: true, event: clean, notifiedCount });
   });
 
+  // Admin-only full JSON backup & restore (excludes session token hashes)
+  app.get('/api/admin/backup', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ ok: false, message: 'Требуется вход через Google' });
+      return;
+    }
+    if (user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({ ok: false, message: 'Только администратор может скачивать бэкап' });
+      return;
+    }
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+    const payload = {
+      format: 'iron-mantis-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data: {
+        roster: getActiveRosterEntries(),
+        playerTiers: syncStore.playerTiers,
+        matches: syncStore.matches,
+        teamDrafts: syncStore.teamDrafts,
+        scheduleEvent: syncStore.scheduleEvent,
+        playerLinks: syncStore.playerLinks,
+        notifSubscribers: syncStore.notifSubscribers,
+      },
+    };
+    const datePart = payload.exportedAt.slice(0, 10);
+    res.set('Cache-Control', 'no-store');
+    res.set('Content-Disposition', `attachment; filename="iron-mantis-backup-${datePart}.json"`);
+    res.json(payload);
+  });
+
+  app.post('/api/admin/restore', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ ok: false, message: 'Требуется вход через Google' });
+      return;
+    }
+    if (user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({ ok: false, message: 'Только администратор может восстанавливать бэкап' });
+      return;
+    }
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+    const rawBackup =
+      body?.backup && typeof body.backup === 'object'
+        ? (body.backup as Record<string, unknown>)
+        : body;
+    const mode: 'merge' | 'replace' = body?.mode === 'replace' ? 'replace' : 'merge';
+
+    if (
+      !rawBackup ||
+      rawBackup.format !== 'iron-mantis-backup' ||
+      !rawBackup.data ||
+      typeof rawBackup.data !== 'object'
+    ) {
+      res.status(400).json({ ok: false, message: 'Неверный формат файла бэкапа' });
+      return;
+    }
+
+    const incoming = parseSyncStoreObject(
+      rawBackup.data as Partial<SyncStore>,
+      mode === 'merge' ? getActiveRosterEntries().map((p) => p.id) : undefined
+    );
+
+    if (mode === 'replace') {
+      if (incoming.roster && incoming.roster.length > 0) {
+        syncStore.roster = [...incoming.roster];
+      }
+      syncStore.playerTiers = { ...incoming.playerTiers };
+      syncStore.matches = { ...incoming.matches };
+      syncStore.teamDrafts = { ...incoming.teamDrafts };
+      syncStore.scheduleEvent = incoming.scheduleEvent;
+      if (Object.keys(incoming.playerLinks).length > 0) {
+        syncStore.playerLinks = { ...incoming.playerLinks };
+      }
+      if (Object.keys(incoming.notifSubscribers).length > 0) {
+        syncStore.notifSubscribers = { ...incoming.notifSubscribers };
+      }
+    } else {
+      if (incoming.roster && incoming.roster.length > 0) {
+        const merged = [...getActiveRosterEntries()];
+        for (const inc of incoming.roster) {
+          const idx = merged.findIndex((p) => p.id === inc.id);
+          if (idx >= 0) merged[idx] = inc;
+          else merged.push(inc);
+        }
+        syncStore.roster = merged;
+      }
+      for (const [pid, t] of Object.entries(incoming.playerTiers)) {
+        const cur = syncStore.playerTiers[pid];
+        if (!cur || new Date(t.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
+          syncStore.playerTiers[pid] = t;
+        }
+      }
+      for (const [id, m] of Object.entries(incoming.matches)) {
+        const cur = syncStore.matches[id];
+        if (!cur || new Date(m.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
+          syncStore.matches[id] = m;
+        }
+      }
+      for (const [id, d] of Object.entries(incoming.teamDrafts)) {
+        const cur = syncStore.teamDrafts[id];
+        if (!cur || new Date(d.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
+          syncStore.teamDrafts[id] = d;
+        }
+      }
+      if (incoming.scheduleEvent) {
+        const cur = syncStore.scheduleEvent;
+        const incTs = incoming.scheduleEvent.updatedAt
+          ? new Date(incoming.scheduleEvent.updatedAt).getTime() || 0
+          : 0;
+        const curTs = cur?.updatedAt ? new Date(cur.updatedAt).getTime() || 0 : 0;
+        if (!cur || incTs >= curTs) {
+          syncStore.scheduleEvent = incoming.scheduleEvent;
+        }
+      }
+      for (const [k, l] of Object.entries(incoming.playerLinks)) {
+        const cur = syncStore.playerLinks[k];
+        if (!cur || new Date(l.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
+          syncStore.playerLinks[k] = l;
+        }
+      }
+      for (const [k, s] of Object.entries(incoming.notifSubscribers)) {
+        const cur = syncStore.notifSubscribers[k];
+        if (!cur || new Date(s.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
+          syncStore.notifSubscribers[k] = s;
+        }
+      }
+    }
+
+    pruneStore();
+    persistNow();
+
+    res.json({
+      ok: true,
+      mode,
+      counts: {
+        roster: getActiveRosterEntries().length,
+        tiers: Object.keys(syncStore.playerTiers).length,
+        matches: Object.keys(syncStore.matches).length,
+        drafts: Object.keys(syncStore.teamDrafts).length,
+        schedule: Boolean(syncStore.scheduleEvent),
+        links: Object.keys(syncStore.playerLinks).length,
+      },
+      data: {
+        roster: getActiveRosterEntries(),
+        playerTiers: syncStore.playerTiers,
+        matches: Object.values(syncStore.matches).sort(
+          (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime()
+        ),
+        teamDrafts: Object.values(syncStore.teamDrafts).sort(
+          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        ),
+        scheduleEvent: syncStore.scheduleEvent,
+      },
+    });
+  });
+
   async function resolveTeamMember(req: express.Request): Promise<
     | { ok: true; isAdmin: boolean; authorLabel: string }
     | { ok: false; status: 401 | 403 | 503; message: string }
@@ -3573,7 +4199,7 @@ async function createServer() {
       if (sess) {
         authenticated = true;
         const link = syncStore.playerLinks[sess.tgUserKey];
-        if (link && KNOWN_ROSTER.some((p) => p.id === link.playerId)) {
+        if (link && getActiveRoster().some((p) => p.id === link.playerId)) {
           return { ok: true, isAdmin: false, authorLabel: link.nickname };
         }
       }
@@ -3590,7 +4216,7 @@ async function createServer() {
           (l) =>
             l.siteUid &&
             l.siteUid === user.uid &&
-            KNOWN_ROSTER.some((p) => p.id === l.playerId)
+            getActiveRoster().some((p) => p.id === l.playerId)
         );
         if (linked) {
           return { ok: true, isAdmin: false, authorLabel: linked.nickname };
@@ -3645,7 +4271,9 @@ async function createServer() {
 
     const rawId = typeof rawDraft.id === 'string' ? rawDraft.id.trim() : '';
     const id = DRAFT_ID_RE.test(rawId) ? rawId : `draft-${Date.now()}`;
-    const existing = syncStore.teamDrafts[id];
+    const existing = Object.prototype.hasOwnProperty.call(syncStore.teamDrafts, id)
+      ? syncStore.teamDrafts[id]
+      : undefined;
     const nowIso = new Date().toISOString();
 
     const saved: StoredTeamDraft = {
@@ -3680,7 +4308,7 @@ async function createServer() {
       res.status(400).json({ ok: false, message: 'Некорректный ID драфта' });
       return;
     }
-    if (syncStore.teamDrafts[id]) {
+    if (Object.prototype.hasOwnProperty.call(syncStore.teamDrafts, id)) {
       delete syncStore.teamDrafts[id];
       persistNow();
     }
@@ -3714,7 +4342,7 @@ async function createServer() {
         ? (body.role as RoleValue)
         : 'flex';
 
-    const matched = KNOWN_ROSTER.find((p) => p.id === playerId);
+    const matched = getActiveRoster().find((p) => p.id === playerId);
     const resolvedPlayerId = matched ? matched.id : playerId;
     const resolvedNickname = matched ? matched.nickname : nickname || 'Игрок';
     const resolvedRole = matched ? matched.role : role;

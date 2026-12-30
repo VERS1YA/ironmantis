@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
   Eraser,
@@ -116,6 +116,261 @@ function buildTokensFromDraft(draft: ActiveDraftState): MapToken[] {
 
 const DRAW_COLORS = ['#C6F02B', '#F59E0B', '#F43F5E', '#38BDF8'];
 
+function polylineFromPoints(pts: { x: number; y: number }[]) {
+  return pts.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
+}
+
+const MapObjectivesLayer = memo(function MapObjectivesLayer() {
+  return (
+    <>
+      {MAP_OBJECTIVES.map((obj) => {
+        if (obj.kind === 'blue' || obj.kind === 'red') {
+          return (
+            <div
+              key={obj.id}
+              style={{ left: `${obj.x}%`, top: `${obj.y}%` }}
+              title={`${obj.name} · ${obj.respawnText}`}
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-[4.6%] aspect-square flex items-center justify-center pointer-events-none"
+            >
+              <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+                <path
+                  d="M11 6.5A12.5 12.5 0 0 0 6.5 18A12.5 12.5 0 0 0 11 29.5"
+                  fill="none"
+                  stroke="#111315"
+                  strokeWidth="4.6"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M25 6.5A12.5 12.5 0 0 1 29.5 18A12.5 12.5 0 0 1 25 29.5"
+                  fill="none"
+                  stroke="#111315"
+                  strokeWidth="4.6"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M11 6.5A12.5 12.5 0 0 0 6.5 18A12.5 12.5 0 0 0 11 29.5"
+                  fill="none"
+                  stroke="#F59E0B"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M25 6.5A12.5 12.5 0 0 1 29.5 18A12.5 12.5 0 0 1 25 29.5"
+                  fill="none"
+                  stroke="#F59E0B"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx="18"
+                  cy="18"
+                  r="7.4"
+                  fill="#FBBF24"
+                  stroke="#111315"
+                  strokeWidth="2.2"
+                />
+                <circle cx="18" cy="18" r="3.4" fill="#FEF3C7" />
+              </svg>
+            </div>
+          );
+        }
+
+        if (obj.kind === 'camp') {
+          return (
+            <div
+              key={obj.id}
+              style={{ left: `${obj.x}%`, top: `${obj.y}%` }}
+              title={`${obj.name} · ${obj.respawnText}`}
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-[2.4%] aspect-square flex items-center justify-center pointer-events-none"
+            >
+              <svg viewBox="0 0 24 24" className="w-full h-full" aria-hidden="true">
+                <path
+                  d="M12 2L22 12L12 22L2 12Z"
+                  fill="#F59E0B"
+                  stroke="#111315"
+                  strokeWidth="3.2"
+                  strokeLinejoin="round"
+                />
+                <path d="M12 6.5L17.5 12L12 17.5L6.5 12Z" fill="#FDE68A" fillOpacity="0.65" />
+              </svg>
+            </div>
+          );
+        }
+
+        if (obj.kind === 'baron' || obj.kind === 'dragon') {
+          const isBaron = obj.kind === 'baron';
+          return (
+            <div
+              key={obj.id}
+              style={{ left: `${obj.x}%`, top: `${obj.y}%` }}
+              title={`${obj.name} · ${obj.respawnText}`}
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-[4.4%] aspect-square flex items-center justify-center pointer-events-none"
+            >
+              <svg viewBox="0 0 32 32" className="w-full h-full" aria-hidden="true">
+                <circle
+                  cx="16"
+                  cy="16"
+                  r="13.5"
+                  fill={isBaron ? '#3B0764' : '#451A03'}
+                  fillOpacity="0.88"
+                  stroke={isBaron ? '#C084FC' : '#F59E0B'}
+                  strokeWidth="2.2"
+                />
+                {isBaron ? (
+                  <path
+                    d="M8.5 21L10.5 11.5L14 16L16 9.5L18 16L21.5 11.5L23.5 21Z"
+                    fill="#E9D5FF"
+                    stroke="#111315"
+                    strokeWidth="1.2"
+                    strokeLinejoin="round"
+                  />
+                ) : (
+                  <path
+                    d="M16 7.5C13.5 11 10.5 12.8 10.5 17C10.5 20.5 13 23.2 16 23.2C19 23.2 21.5 20.5 21.5 17C21.5 14 19.5 12.2 18.2 11C18.2 13 17 13.8 16.5 14C17.2 11.5 17 9.4 16 7.5Z"
+                    fill="#FDE68A"
+                    stroke="#111315"
+                    strokeWidth="1.2"
+                    strokeLinejoin="round"
+                  />
+                )}
+              </svg>
+            </div>
+          );
+        }
+
+        return null;
+      })}
+    </>
+  );
+});
+
+const MapTowersLayer = memo(function MapTowersLayer({
+  destroyedTowers,
+  interactive,
+  onTowerToggle,
+}: {
+  destroyedTowers: string[];
+  interactive: boolean;
+  onTowerToggle: (towerId: string) => void;
+}) {
+  const destroyedSet = useMemo(() => new Set(destroyedTowers), [destroyedTowers]);
+  return (
+    <>
+      {MAP_TOWERS.map((tower) => {
+        const isDestroyed = destroyedSet.has(tower.id);
+        const isNexus = tower.tier === 'nexus';
+        const fill = isDestroyed
+          ? '#475569'
+          : tower.side === 'blue'
+            ? '#1296F3'
+            : '#EF3B3B';
+        const shade = isDestroyed
+          ? '#334155'
+          : tower.side === 'blue'
+            ? '#026BC9'
+            : '#C51E23';
+        const stroke = '#111315';
+
+        return (
+          <button
+            key={tower.id}
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (interactive) onTowerToggle(tower.id);
+            }}
+            title={tower.label}
+            style={{ left: `${tower.x}%`, top: `${tower.y}%` }}
+            className={`absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center ${
+              isNexus ? 'w-[8.4%] aspect-square' : 'w-[5.2%] aspect-[3/4]'
+            } ${isDestroyed ? 'opacity-45' : ''} ${
+              interactive ? 'hover:scale-125 cursor-pointer transition-transform' : 'cursor-default'
+            }`}
+          >
+            {isNexus ? (
+              <svg viewBox="0 0 48 48" className="w-full h-full" aria-hidden="true">
+                <path
+                  d="M11 6L17 11H31L37 6L42 11L37 17V31L42 37L37 42L31 37H17L11 42L6 37L11 31V17L6 11Z"
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth="3.2"
+                  strokeLinejoin="round"
+                />
+                <circle
+                  cx="24"
+                  cy="24"
+                  r="10.5"
+                  fill={isDestroyed ? '#1E293B' : '#111315'}
+                  fillOpacity={isDestroyed ? 0.7 : 0.85}
+                />
+                <path
+                  d="M24 14.5L33.5 24L24 33.5L14.5 24Z"
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth="2.6"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 36 48" className="w-full h-full" aria-hidden="true">
+                <path
+                  d="M18 3L23 6.5H31.5V14L27.5 18.5H23.5L25 36.5L28 40V44.5H8V40L11 36.5L12.5 18.5H8.5L4.5 14V6.5H13L18 3Z"
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth="3.2"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M13 18.5H23L24.5 37L27 40.5V43H9V40.5L11.5 37L13 18.5Z"
+                  fill={shade}
+                  fillOpacity="0.6"
+                />
+                <path
+                  d="M10 14.5H26"
+                  stroke={stroke}
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                {isDestroyed && (
+                  <path
+                    d="M7 9L29 39M29 9L7 39"
+                    stroke="#F8FAFC"
+                    strokeWidth="3.4"
+                    strokeLinecap="round"
+                  />
+                )}
+              </svg>
+            )}
+          </button>
+        );
+      })}
+    </>
+  );
+});
+
+const CompletedStrokesLayer = memo(function CompletedStrokesLayer({
+  strokes,
+}: {
+  strokes: DrawingStroke[];
+}) {
+  return (
+    <>
+      {strokes.map((s) => (
+        <polyline
+          key={s.id}
+          points={polylineFromPoints(s.points)}
+          fill="none"
+          stroke={s.color}
+          strokeWidth="0.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeOpacity="0.9"
+        />
+      ))}
+    </>
+  );
+});
+
 export function SandboxView({
   drafts,
   activeDraft,
@@ -140,8 +395,28 @@ export function SandboxView({
   });
   const [destroyedTowers, setDestroyedTowers] = useState<string[]>([]);
   const [strokes, setStrokes] = useState<DrawingStroke[]>([]);
-  const [activeStroke, setActiveStroke] = useState<DrawingStroke | null>(null);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  // Zero-re-render drag & draw refs (keeps interaction locked at 60fps on mobile)
+  const mapRectRef = useRef<DOMRect | null>(null);
+  const tokenRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const visionRefs = useRef<Map<string, SVGCircleElement>>(new Map());
+  const activePolylineRef = useRef<SVGPolylineElement | null>(null);
+  const dragStateRef = useRef<{ id: string; x: number; y: number } | null>(null);
+  const drawStateRef = useRef<{ color: string; points: { x: number; y: number }[] } | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const clearRect = () => {
+      mapRectRef.current = null;
+    };
+    window.addEventListener('resize', clearRect);
+    return () => {
+      window.removeEventListener('resize', clearRect);
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
 
   React.useEffect(() => {
     if (initialDraftToLoad && onClearInitialDraft) {
@@ -168,19 +443,39 @@ export function SandboxView({
     return activeDraft;
   }, [isTeamMember, drafts, loadedDraftName, activeDraft]);
 
-  const getCoords = (e: React.PointerEvent<HTMLElement> | PointerEvent) => {
-    const rect = mapRef.current?.getBoundingClientRect();
-    if (!rect) return { x: 50, y: 50 };
+  const getCoords = useCallback((e: React.PointerEvent<HTMLElement> | PointerEvent) => {
+    const rect = mapRectRef.current || mapRef.current?.getBoundingClientRect() || null;
+    if (rect && !mapRectRef.current) {
+      mapRectRef.current = rect;
+    }
+    if (!rect || rect.width === 0 || rect.height === 0) return { x: 50, y: 50 };
     const x = Math.max(3, Math.min(97, ((e.clientX - rect.left) / rect.width) * 100));
     const y = Math.max(3, Math.min(97, ((e.clientY - rect.top) / rect.height) * 100));
     return { x, y };
+  }, []);
+
+  const startDragToken = (e: React.PointerEvent<HTMLDivElement>, tok: MapToken) => {
+    mapRectRef.current = mapRef.current?.getBoundingClientRect() || null;
+    dragStateRef.current = { id: tok.id, x: tok.x, y: tok.y };
+    const el = tokenRefs.current.get(tok.id);
+    if (el) {
+      el.style.zIndex = '40';
+      el.style.willChange = 'left, top';
+    }
+    mapRef.current?.setPointerCapture(e.pointerId);
   };
 
   const handleMapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    mapRectRef.current = mapRef.current?.getBoundingClientRect() || null;
+
     if (tool === 'draw') {
       e.currentTarget.setPointerCapture(e.pointerId);
       const pt = getCoords(e);
-      setActiveStroke({ id: `s-${Date.now()}`, color: drawColor, points: [pt] });
+      drawStateRef.current = { color: drawColor, points: [pt] };
+      if (activePolylineRef.current) {
+        activePolylineRef.current.setAttribute('stroke', drawColor);
+        activePolylineRef.current.setAttribute('points', polylineFromPoints([pt]));
+      }
       return;
     }
 
@@ -199,37 +494,80 @@ export function SandboxView({
   };
 
   const handleMapPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (draggingId) {
+    if (dragStateRef.current) {
       const pt = getCoords(e);
-      setTokens((prev) =>
-        prev.map((t) => (t.id === draggingId ? { ...t, x: pt.x, y: pt.y } : t))
-      );
+      dragStateRef.current.x = pt.x;
+      dragStateRef.current.y = pt.y;
+      if (rafRef.current !== null) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        const drag = dragStateRef.current;
+        if (!drag) return;
+        const el = tokenRefs.current.get(drag.id);
+        if (el) {
+          el.style.left = `${drag.x}%`;
+          el.style.top = `${drag.y}%`;
+        }
+        const vis = visionRefs.current.get(drag.id);
+        if (vis) {
+          vis.setAttribute('cx', String(drag.x));
+          vis.setAttribute('cy', String(drag.y));
+        }
+      });
       return;
     }
 
-    if (tool === 'draw' && activeStroke) {
+    if (tool === 'draw' && drawStateRef.current) {
       const pt = getCoords(e);
-      setActiveStroke((prev) =>
-        prev ? { ...prev, points: [...prev.points, pt] } : null
-      );
+      const pts = drawStateRef.current.points;
+      const prev = pts[pts.length - 1];
+      const dx = pt.x - prev.x;
+      const dy = pt.y - prev.y;
+      if (dx * dx + dy * dy < 0.25) return;
+      pts.push(pt);
+      if (rafRef.current !== null) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        const active = drawStateRef.current;
+        if (active && activePolylineRef.current) {
+          activePolylineRef.current.setAttribute('points', polylineFromPoints(active.points));
+        }
+      });
     }
   };
 
   const handleMapPointerUp = () => {
-    if (draggingId) setDraggingId(null);
-    if (activeStroke) {
-      if (activeStroke.points.length > 1) {
-        setStrokes((prev) => [...prev, activeStroke]);
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (dragStateRef.current) {
+      const { id, x, y } = dragStateRef.current;
+      dragStateRef.current = null;
+      const el = tokenRefs.current.get(id);
+      if (el) {
+        el.style.zIndex = '';
+        el.style.willChange = '';
       }
-      setActiveStroke(null);
+      setTokens((prev) => prev.map((t) => (t.id === id ? { ...t, x, y } : t)));
+    }
+    if (drawStateRef.current) {
+      const { color, points } = drawStateRef.current;
+      drawStateRef.current = null;
+      if (activePolylineRef.current) {
+        activePolylineRef.current.setAttribute('points', '');
+      }
+      if (points.length > 1) {
+        setStrokes((prev) => [...prev, { id: `s-${Date.now()}`, color, points }]);
+      }
     }
   };
 
-  const toggleTower = (towerId: string) => {
+  const toggleTower = useCallback((towerId: string) => {
     setDestroyedTowers((prev) =>
       prev.includes(towerId) ? prev.filter((id) => id !== towerId) : [...prev, towerId]
     );
-  };
+  }, []);
 
   const addSingleChampion = (side: 'blue' | 'red', role: LaneRole, championId?: string) => {
     const kind = side === 'blue' ? 'champ-blue' : 'champ-red';
@@ -258,9 +596,6 @@ export function SandboxView({
     setTokens([...heroTokens, ...wardsOnly].slice(0, 50));
     setLoadedDraftName(draft.name || 'Драфт');
   };
-
-  const polylineFromPoints = (pts: { x: number; y: number }[]) =>
-    pts.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -391,7 +726,7 @@ export function SandboxView({
 
           {/* Minimap framed with tactical corner ticks */}
           <div className="tac-frame w-full max-w-[700px] mx-auto border border-[#262A30] bg-[#15181C] p-1 rounded-[2px]">
-            <div className="relative w-full aspect-square overflow-hidden bg-[#111315] rounded-[2px] select-none touch-none">
+            <div className="map-contain relative w-full aspect-square overflow-hidden bg-[#111315] rounded-[2px] select-none touch-none">
               <div
                 ref={mapRef}
                 onPointerDown={handleMapPointerDown}
@@ -408,6 +743,7 @@ export function SandboxView({
                   <img
                     src={MINIMAP_IMAGE_URL}
                     alt="Мини-карта"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     draggable={false}
                     onError={() => setMapImgFailed(true)}
@@ -429,6 +765,10 @@ export function SandboxView({
                         return (
                           <circle
                             key={`vis-${t.id}`}
+                            ref={(el) => {
+                              if (el) visionRefs.current.set(t.id, el);
+                              else visionRefs.current.delete(t.id);
+                            }}
                             cx={t.x}
                             cy={t.y}
                             r={9.5}
@@ -443,6 +783,10 @@ export function SandboxView({
                         return (
                           <circle
                             key={`vis-${t.id}`}
+                            ref={(el) => {
+                              if (el) visionRefs.current.set(t.id, el);
+                              else visionRefs.current.delete(t.id);
+                            }}
                             cx={t.x}
                             cy={t.y}
                             r={7.5}
@@ -455,242 +799,30 @@ export function SandboxView({
                       }
                       return null;
                     })}
-                  {strokes.map((s) => (
-                    <polyline
-                      key={s.id}
-                      points={polylineFromPoints(s.points)}
-                      fill="none"
-                      stroke={s.color}
-                      strokeWidth="0.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeOpacity="0.9"
-                    />
-                  ))}
-                  {activeStroke && (
-                    <polyline
-                      points={polylineFromPoints(activeStroke.points)}
-                      fill="none"
-                      stroke={activeStroke.color}
-                      strokeWidth="0.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeOpacity="0.85"
-                    />
-                  )}
+                  <CompletedStrokesLayer strokes={strokes} />
+                  <polyline
+                    ref={activePolylineRef}
+                    points=""
+                    fill="none"
+                    stroke={drawColor}
+                    strokeWidth="0.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeOpacity="0.85"
+                  />
                 </svg>
 
-                {/* Jungle Camps, Buffs & Epic Pits */}
-                {showObjectives &&
-                  MAP_OBJECTIVES.map((obj) => {
-                    if (obj.kind === 'blue' || obj.kind === 'red') {
-                      return (
-                        <div
-                          key={obj.id}
-                          style={{ left: `${obj.x}%`, top: `${obj.y}%` }}
-                          title={`${obj.name} · ${obj.respawnText}`}
-                          className="absolute -translate-x-1/2 -translate-y-1/2 w-[4.6%] aspect-square flex items-center justify-center drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] pointer-events-none"
-                        >
-                          <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
-                            <path
-                              d="M11 6.5A12.5 12.5 0 0 0 6.5 18A12.5 12.5 0 0 0 11 29.5"
-                              fill="none"
-                              stroke="#111315"
-                              strokeWidth="4.6"
-                              strokeLinecap="round"
-                            />
-                            <path
-                              d="M25 6.5A12.5 12.5 0 0 1 29.5 18A12.5 12.5 0 0 1 25 29.5"
-                              fill="none"
-                              stroke="#111315"
-                              strokeWidth="4.6"
-                              strokeLinecap="round"
-                            />
-                            <path
-                              d="M11 6.5A12.5 12.5 0 0 0 6.5 18A12.5 12.5 0 0 0 11 29.5"
-                              fill="none"
-                              stroke="#F59E0B"
-                              strokeWidth="2.4"
-                              strokeLinecap="round"
-                            />
-                            <path
-                              d="M25 6.5A12.5 12.5 0 0 1 29.5 18A12.5 12.5 0 0 1 25 29.5"
-                              fill="none"
-                              stroke="#F59E0B"
-                              strokeWidth="2.4"
-                              strokeLinecap="round"
-                            />
-                            <circle
-                              cx="18"
-                              cy="18"
-                              r="7.4"
-                              fill="#FBBF24"
-                              stroke="#111315"
-                              strokeWidth="2.2"
-                            />
-                            <circle cx="18" cy="18" r="3.4" fill="#FEF3C7" />
-                          </svg>
-                        </div>
-                      );
-                    }
+                {/* Memoized Jungle Camps, Buffs & Epic Pits (no drop-shadow filter overhead) */}
+                {showObjectives && <MapObjectivesLayer />}
 
-                    if (obj.kind === 'camp') {
-                      return (
-                        <div
-                          key={obj.id}
-                          style={{ left: `${obj.x}%`, top: `${obj.y}%` }}
-                          title={`${obj.name} · ${obj.respawnText}`}
-                          className="absolute -translate-x-1/2 -translate-y-1/2 w-[2.4%] aspect-square flex items-center justify-center drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] pointer-events-none"
-                        >
-                          <svg viewBox="0 0 24 24" className="w-full h-full" aria-hidden="true">
-                            <path
-                              d="M12 2L22 12L12 22L2 12Z"
-                              fill="#F59E0B"
-                              stroke="#111315"
-                              strokeWidth="3.2"
-                              strokeLinejoin="round"
-                            />
-                            <path d="M12 6.5L17.5 12L12 17.5L6.5 12Z" fill="#FDE68A" fillOpacity="0.65" />
-                          </svg>
-                        </div>
-                      );
-                    }
+                {/* Memoized Towers & Nexus */}
+                <MapTowersLayer
+                  destroyedTowers={destroyedTowers}
+                  interactive={tool === 'tower' || tool === 'erase'}
+                  onTowerToggle={toggleTower}
+                />
 
-                    if (obj.kind === 'baron' || obj.kind === 'dragon') {
-                      const isBaron = obj.kind === 'baron';
-                      return (
-                        <div
-                          key={obj.id}
-                          style={{ left: `${obj.x}%`, top: `${obj.y}%` }}
-                          title={`${obj.name} · ${obj.respawnText}`}
-                          className="absolute -translate-x-1/2 -translate-y-1/2 w-[4.4%] aspect-square flex items-center justify-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] pointer-events-none"
-                        >
-                          <svg viewBox="0 0 32 32" className="w-full h-full" aria-hidden="true">
-                            <circle
-                              cx="16"
-                              cy="16"
-                              r="13.5"
-                              fill={isBaron ? '#3B0764' : '#451A03'}
-                              fillOpacity="0.88"
-                              stroke={isBaron ? '#C084FC' : '#F59E0B'}
-                              strokeWidth="2.2"
-                            />
-                            {isBaron ? (
-                              <path
-                                d="M8.5 21L10.5 11.5L14 16L16 9.5L18 16L21.5 11.5L23.5 21Z"
-                                fill="#E9D5FF"
-                                stroke="#111315"
-                                strokeWidth="1.2"
-                                strokeLinejoin="round"
-                              />
-                            ) : (
-                              <path
-                                d="M16 7.5C13.5 11 10.5 12.8 10.5 17C10.5 20.5 13 23.2 16 23.2C19 23.2 21.5 20.5 21.5 17C21.5 14 19.5 12.2 18.2 11C18.2 13 17 13.8 16.5 14C17.2 11.5 17 9.4 16 7.5Z"
-                                fill="#FDE68A"
-                                stroke="#111315"
-                                strokeWidth="1.2"
-                                strokeLinejoin="round"
-                              />
-                            )}
-                          </svg>
-                        </div>
-                      );
-                    }
-
-                    return null;
-                  })}
-
-                {/* Towers & Nexus */}
-                {MAP_TOWERS.map((tower) => {
-                  const isDestroyed = destroyedTowers.includes(tower.id);
-                  const isNexus = tower.tier === 'nexus';
-                  const fill = isDestroyed
-                    ? '#475569'
-                    : tower.side === 'blue'
-                      ? '#1296F3'
-                      : '#EF3B3B';
-                  const shade = isDestroyed
-                    ? '#334155'
-                    : tower.side === 'blue'
-                      ? '#026BC9'
-                      : '#C51E23';
-                  const stroke = '#111315';
-
-                  return (
-                    <button
-                      key={tower.id}
-                      type="button"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        if (tool === 'tower' || tool === 'erase') toggleTower(tower.id);
-                      }}
-                      title={tower.label}
-                      style={{ left: `${tower.x}%`, top: `${tower.y}%` }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center transition-transform ${
-                        isNexus ? 'w-[8.4%] aspect-square' : 'w-[5.2%] aspect-[3/4]'
-                      } ${isDestroyed ? 'opacity-45' : 'drop-shadow-[0_2px_3px_rgba(0,0,0,0.85)]'} ${
-                        tool === 'tower' ? 'hover:scale-125 cursor-pointer' : 'cursor-default'
-                      }`}
-                    >
-                      {isNexus ? (
-                        <svg viewBox="0 0 48 48" className="w-full h-full" aria-hidden="true">
-                          <path
-                            d="M11 6L17 11H31L37 6L42 11L37 17V31L42 37L37 42L31 37H17L11 42L6 37L11 31V17L6 11Z"
-                            fill={fill}
-                            stroke={stroke}
-                            strokeWidth="3.2"
-                            strokeLinejoin="round"
-                          />
-                          <circle
-                            cx="24"
-                            cy="24"
-                            r="10.5"
-                            fill={isDestroyed ? '#1E293B' : '#111315'}
-                            fillOpacity={isDestroyed ? 0.7 : 0.85}
-                          />
-                          <path
-                            d="M24 14.5L33.5 24L24 33.5L14.5 24Z"
-                            fill={fill}
-                            stroke={stroke}
-                            strokeWidth="2.6"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      ) : (
-                        <svg viewBox="0 0 36 48" className="w-full h-full" aria-hidden="true">
-                          <path
-                            d="M18 3L23 6.5H31.5V14L27.5 18.5H23.5L25 36.5L28 40V44.5H8V40L11 36.5L12.5 18.5H8.5L4.5 14V6.5H13L18 3Z"
-                            fill={fill}
-                            stroke={stroke}
-                            strokeWidth="3.2"
-                            strokeLinejoin="round"
-                          />
-                          <path
-                            d="M13 18.5H23L24.5 37L27 40.5V43H9V40.5L11.5 37L13 18.5Z"
-                            fill={shade}
-                            fillOpacity="0.6"
-                          />
-                          <path
-                            d="M10 14.5H26"
-                            stroke={stroke}
-                            strokeWidth="2.4"
-                            strokeLinecap="round"
-                          />
-                          {isDestroyed && (
-                            <path
-                              d="M7 9L29 39M29 9L7 39"
-                              stroke="#F8FAFC"
-                              strokeWidth="3.4"
-                              strokeLinecap="round"
-                            />
-                          )}
-                        </svg>
-                      )}
-                    </button>
-                  );
-                })}
-
-                {/* Wards & Champions */}
+                {/* Wards & Champions (direct-ref drag for 0 re-renders per frame) */}
                 {tokens.map((tok) => {
                   const isChamp = tok.kind === 'champ-blue' || tok.kind === 'champ-red';
                   const champ = tok.championId ? getChampion(tok.championId) : undefined;
@@ -700,6 +832,10 @@ export function SandboxView({
                     return (
                       <div
                         key={tok.id}
+                        ref={(el) => {
+                          if (el) tokenRefs.current.set(tok.id, el);
+                          else tokenRefs.current.delete(tok.id);
+                        }}
                         style={{ left: `${tok.x}%`, top: `${tok.y}%` }}
                         onPointerDown={(e) => {
                           e.stopPropagation();
@@ -708,8 +844,7 @@ export function SandboxView({
                             return;
                           }
                           if (tool === 'move') {
-                            setDraggingId(tok.id);
-                            mapRef.current?.setPointerCapture(e.pointerId);
+                            startDragToken(e, tok);
                           }
                         }}
                         onDoubleClick={(e) => {
@@ -737,6 +872,10 @@ export function SandboxView({
                     return (
                       <div
                         key={tok.id}
+                        ref={(el) => {
+                          if (el) tokenRefs.current.set(tok.id, el);
+                          else tokenRefs.current.delete(tok.id);
+                        }}
                         onPointerDown={(e) => {
                           e.stopPropagation();
                           if (tool === 'erase') {
@@ -744,8 +883,7 @@ export function SandboxView({
                             return;
                           }
                           if (tool === 'move') {
-                            setDraggingId(tok.id);
-                            mapRef.current?.setPointerCapture(e.pointerId);
+                            startDragToken(e, tok);
                           }
                         }}
                         onDoubleClick={(e) => {

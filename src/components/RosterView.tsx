@@ -3,11 +3,16 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowLeftRight,
+  Calendar,
+  Check,
   ChevronRight,
   Lock,
+  Pencil,
   Plus,
   Search,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { CHAMPIONS, getChampion } from '../data/champions';
@@ -24,6 +29,8 @@ interface RosterViewProps {
   selectedPlayerId: string | null;
   onSelectPlayer: (id: string | null) => void;
   onUpdatePlayer: (player: PlayerProfile) => void;
+  onAddPlayer: (player: PlayerProfile) => void;
+  onDeletePlayer: (playerId: string) => void;
   onUsePlayerInDraft: (playerId: string) => void;
   isAdmin: boolean;
   editablePlayerId: string | null;
@@ -33,12 +40,70 @@ interface RosterViewProps {
   onClearSaveError?: () => void;
 }
 
+const RU_MONTHS_GEN = [
+  'января',
+  'февраля',
+  'марта',
+  'апреля',
+  'мая',
+  'июня',
+  'июля',
+  'августа',
+  'сентября',
+  'октября',
+  'ноября',
+  'декабря',
+];
+
+function formatJoinedDate(dateStr?: string): string | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [yStr, mStr, dStr] = dateStr.split('-');
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (!m || m < 1 || m > 12 || !d || d < 1 || d > 31) return null;
+  return `${d} ${RU_MONTHS_GEN[m - 1]} ${yStr}`;
+}
+
+function formatTenure(dateStr?: string): string | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const joined = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(joined.getTime())) return null;
+  const diffDays = Math.floor((Date.now() - joined.getTime()) / 86400000);
+  if (diffDays < 0) return null;
+  if (diffDays === 0) return 'сегодня';
+  if (diffDays < 30) return `${diffDays} дн`;
+  const years = Math.floor(diffDays / 365);
+  const months = Math.floor((diffDays % 365) / 30);
+  if (years > 0 && months > 0) return `${years} г ${months} мес`;
+  if (years > 0) return `${years} г`;
+  return `${months} мес`;
+}
+
+function slugifyPlayerId(raw: string): string {
+  const cyrMap: Record<string, string> = {
+    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh',
+    з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o',
+    п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts',
+    ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+  };
+  return raw
+    .toLowerCase()
+    .split('')
+    .map((ch) => (ch in cyrMap ? cyrMap[ch] : ch))
+    .join('')
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '')
+    .slice(0, 32);
+}
+
 export function RosterView({
   players,
   matches,
   selectedPlayerId,
   onSelectPlayer,
   onUpdatePlayer,
+  onAddPlayer,
+  onDeletePlayer,
   onUsePlayerInDraft,
   isAdmin,
   editablePlayerId,
@@ -53,6 +118,18 @@ export function RosterView({
   const [dragChamp, setDragChamp] = useState<{ id: string; fromTier: TierKey } | null>(null);
   const [dropTier, setDropTier] = useState<TierKey | null>(null);
   const [profileTab, setProfileTab] = useState<'tiers' | 'stats'>('tiers');
+  const [editingJoinedAt, setEditingJoinedAt] = useState(false);
+  const [joinedAtDraft, setJoinedAtDraft] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [newNick, setNewNick] = useState('');
+  const [newId, setNewId] = useState('');
+  const [newIdTouched, setNewIdTouched] = useState(false);
+  const [newRole, setNewRole] = useState<LaneRole>('mid');
+  const [newIsSub, setNewIsSub] = useState(true);
+  const [newIsCaptain, setNewIsCaptain] = useState(false);
+  const [newJoinedAt, setNewJoinedAt] = useState(() => new Date().toISOString().slice(0, 10));
+  const [addError, setAddError] = useState<string | null>(null);
 
   const mainRoster = players.filter((p) => !p.isSub);
   const subs = players.filter((p) => p.isSub);
@@ -147,7 +224,11 @@ export function RosterView({
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#262A30]">
           <button
-            onClick={() => onSelectPlayer(null)}
+            onClick={() => {
+              setEditingJoinedAt(false);
+              setConfirmDeleteId(null);
+              onSelectPlayer(null);
+            }}
             aria-label="Назад к составу"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono uppercase tracking-[0.06em] text-[#D4D8DD] border border-[#262A30] bg-[#15181C] hover:bg-[#1A1D21] hover:border-[#3A404A] rounded-[2px] transition-colors"
           >
@@ -163,18 +244,46 @@ export function RosterView({
           </button>
         </div>
 
-        {/* Profile Header — tactical frame (no overflow-hidden on outer element so corner ticks render) */}
+        {/* Profile Header — role-tinted banner inside tactical frame (corner ticks remain crisp outside) */}
         <section className="tac-frame bg-[#15181C] border border-[#262A30] rounded-[2px]">
-          <div className="p-4 sm:p-5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-4 min-w-0">
-              <PlayerAvatar
-                playerId={activePlayer.id}
-                nickname={activePlayer.nickname}
-                role={activePlayer.role}
-                isCaptain={activePlayer.isCaptain}
-                className="w-14 h-14 sm:w-16 sm:h-16 rounded-[2px]"
-                crownClassName="w-4 h-4 p-[2.5px]"
-              />
+          <div className="relative overflow-hidden rounded-[2px]">
+            {/* Role-tinted ambient backdrop (0 network cost, zero blur filters) */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: `radial-gradient(ellipse 60% 120% at 88% 20%, ${roleColor}24 0%, transparent 62%), linear-gradient(110deg, ${roleColor}18 0%, rgba(21,24,28,0) 48%)`,
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 tactical-grid opacity-80"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 inset-x-0 h-[2px]"
+              style={{
+                background: `linear-gradient(90deg, ${roleColor} 0%, ${roleColor}55 38%, transparent 82%)`,
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-4 sm:right-6 top-1/2 -translate-y-1/2 opacity-[0.07]"
+              style={{ color: roleColor }}
+            >
+              <RoleIcon role={activePlayer.role} className="w-32 h-32 sm:w-40 sm:h-40" />
+            </div>
+
+            <div className="relative z-10 p-4 sm:p-6 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-4 min-w-0">
+                <PlayerAvatar
+                  playerId={activePlayer.id}
+                  nickname={activePlayer.nickname}
+                  role={activePlayer.role}
+                  isCaptain={activePlayer.isCaptain}
+                  className="w-14 h-14 sm:w-[70px] sm:h-[70px] rounded-[2px]"
+                  crownClassName="w-4 h-4 p-[2.5px]"
+                />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.015em] text-[#ECEFF2] truncate leading-tight">
@@ -203,6 +312,107 @@ export function RosterView({
                     </>
                   )}
                 </div>
+
+                {/* Join date */}
+                {(() => {
+                  const formatted = formatJoinedDate(activePlayer.joinedAt);
+                  const tenure = formatTenure(activePlayer.joinedAt);
+                  if (isAdmin && editingJoinedAt) {
+                    return (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        <input
+                          type="date"
+                          value={joinedAtDraft}
+                          onChange={(e) => setJoinedAtDraft(e.target.value)}
+                          aria-label="Дата вступления в команду"
+                          className="h-7 px-2 text-[11px] font-mono bg-[#111315] border border-[#323740] focus:border-[#C6F02B] focus:outline-none text-[#ECEFF2] rounded-[2px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const val = /^\d{4}-\d{2}-\d{2}$/.test(joinedAtDraft)
+                              ? joinedAtDraft
+                              : undefined;
+                            onUpdatePlayer({
+                              ...activePlayer,
+                              joinedAt: val,
+                            });
+                            setEditingJoinedAt(false);
+                          }}
+                          aria-label="Сохранить дату"
+                          className="h-7 px-2 inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-[0.06em] bg-[#C6F02B] hover:bg-[#D4F750] text-[#111315] rounded-[2px] transition-colors"
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>Сохранить</span>
+                        </button>
+                        {activePlayer.joinedAt && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdatePlayer({
+                                ...activePlayer,
+                                joinedAt: undefined,
+                              });
+                              setEditingJoinedAt(false);
+                            }}
+                            className="h-7 px-2 text-[10px] font-mono uppercase tracking-[0.06em] text-rose-300 bg-[#111315] border border-[#262A30] hover:border-rose-500/40 rounded-[2px] transition-colors"
+                          >
+                            Убрать
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingJoinedAt(false)}
+                          aria-label="Отменить"
+                          className="h-7 w-7 inline-flex items-center justify-center text-[#8E95A0] hover:text-white bg-[#111315] border border-[#262A30] rounded-[2px] transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  }
+                  if (formatted) {
+                    return (
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1.5 text-[11px] font-mono text-[#8E95A0]">
+                        <Calendar className="w-3 h-3 text-[#5F6670] shrink-0" />
+                        <span>
+                          В команде с <span className="text-[#CFD4DC] tabular-nums">{formatted}</span>
+                          {tenure ? <span className="text-[#5F6670]"> ({tenure})</span> : null}
+                        </span>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setJoinedAtDraft(activePlayer.joinedAt || '');
+                              setEditingJoinedAt(true);
+                            }}
+                            title="Изменить дату вступления"
+                            aria-label="Изменить дату вступления"
+                            className="w-5 h-5 inline-flex items-center justify-center text-[#5F6670] hover:text-[#C6F02B] rounded-[2px] transition-colors"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (isAdmin) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setJoinedAtDraft(new Date().toISOString().slice(0, 10));
+                          setEditingJoinedAt(true);
+                        }}
+                        className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.06em] text-[#6F7782] hover:text-[#C6F02B] transition-colors"
+                      >
+                        <Calendar className="w-3 h-3" />
+                        <span>+ Дата вступления</span>
+                      </button>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
             </div>
 
@@ -238,6 +448,7 @@ export function RosterView({
                 <Lock className="w-4 h-4" />
               </span>
             )}
+            </div>
           </div>
 
           {saveError && (
@@ -264,6 +475,97 @@ export function RosterView({
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {isAdmin && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-t border-[#262A30] bg-[#111315]">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdatePlayer({
+                      ...activePlayer,
+                      isSub: !activePlayer.isSub,
+                      updatedAt: new Date().toISOString(),
+                    })
+                  }
+                  className="h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#ECEFF2] bg-[#15181C] border border-[#2E333B] hover:border-[#C6F02B] hover:text-[#C6F02B] rounded-[2px] transition-colors"
+                >
+                  <ArrowLeftRight className="w-3 h-3" />
+                  <span>{activePlayer.isSub ? 'В основу' : 'В запас'}</span>
+                </button>
+
+                <select
+                  aria-label="Роль игрока"
+                  value={activePlayer.role === 'sub' ? 'mid' : activePlayer.role}
+                  onChange={(e) =>
+                    onUpdatePlayer({
+                      ...activePlayer,
+                      role: e.target.value as LaneRole,
+                      updatedAt: new Date().toISOString(),
+                    })
+                  }
+                  className="h-7 px-2 text-[10px] font-mono uppercase tracking-[0.06em] text-[#ECEFF2] bg-[#15181C] border border-[#2E333B] focus:border-[#C6F02B] focus:outline-none rounded-[2px]"
+                >
+                  {(['top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdatePlayer({
+                      ...activePlayer,
+                      isCaptain: !activePlayer.isCaptain,
+                      updatedAt: new Date().toISOString(),
+                    })
+                  }
+                  className={`h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] border rounded-[2px] transition-colors ${
+                    activePlayer.isCaptain
+                      ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#C6F02B]'
+                      : 'bg-[#15181C] border-[#2E333B] text-[#8E95A0] hover:text-[#ECEFF2]'
+                  }`}
+                >
+                  <span>Капитан</span>
+                </button>
+              </div>
+
+              {players.length > 1 &&
+                (confirmDeleteId === activePlayer.id ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-rose-300">Удалить?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeletePlayer(activePlayer.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      className="h-7 px-2.5 text-[10px] font-mono font-bold uppercase tracking-[0.06em] bg-rose-500 hover:bg-rose-400 text-white rounded-[2px] transition-colors"
+                    >
+                      Да
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="h-7 px-2 text-[10px] font-mono uppercase tracking-[0.06em] text-[#8E95A0] bg-[#15181C] border border-[#2E333B] hover:text-white rounded-[2px] transition-colors"
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(activePlayer.id)}
+                    className="h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-rose-300 bg-[#15181C] border border-rose-500/30 hover:bg-rose-950/40 hover:border-rose-400 rounded-[2px] transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Удалить</span>
+                  </button>
+                ))}
             </div>
           )}
 
@@ -545,7 +847,7 @@ export function RosterView({
                 </div>
               </div>
 
-              <div className="p-2.5 sm:p-4 overflow-y-auto grid grid-cols-5 sm:grid-cols-7 md:grid-cols-8 lg:grid-cols-10 gap-1.5">
+              <div className="p-2.5 sm:p-4 overflow-y-auto grid grid-cols-4 sm:grid-cols-7 md:grid-cols-8 lg:grid-cols-10 gap-1.5">
                 {filteredCatalog.map((champ) => {
                   const alreadyInThis = activePlayer.tiers[pickerTier].includes(champ.id);
                   const alreadyAny = assignedIds.has(champ.id);
@@ -587,15 +889,29 @@ export function RosterView({
   return (
     <div className="space-y-6">
       <div className="flex items-end justify-between border-b border-[#262A30] pb-3">
-        <div className="flex items-baseline gap-2.5">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.04em] uppercase text-[#ECEFF2]">
-            Состав
-          </h1>
-          <span className="text-xs font-mono tabular-nums text-[#5F6670]">
-            [{mainRoster.length}+{subs.length}]
-          </span>
-        </div>
-        {!isAdmin && !editablePlayerId && (
+        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.04em] uppercase text-[#ECEFF2]">
+          Состав
+        </h1>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => {
+              setNewNick('');
+              setNewId('');
+              setNewIdTouched(false);
+              setNewRole('mid');
+              setNewIsSub(true);
+              setNewIsCaptain(false);
+              setNewJoinedAt(new Date().toISOString().slice(0, 10));
+              setAddError(null);
+              setAddOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-[0.06em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] transition-colors"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Игрок</span>
+          </button>
+        ) : !editablePlayerId ? (
           <button
             type="button"
             onClick={onOpenTelegramAuth}
@@ -604,29 +920,211 @@ export function RosterView({
             <Lock className="w-3 h-3" aria-label="Только просмотр" />
             <span>Войти</span>
           </button>
-        )}
+        ) : null}
       </div>
+
+      {isAdmin && addOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Добавить игрока"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const nickname = newNick.trim().slice(0, 40);
+              const id = (newIdTouched ? newId : slugifyPlayerId(nickname)).trim().toLowerCase();
+              if (!nickname) {
+                setAddError('Введите ник игрока');
+                return;
+              }
+              if (!/^[a-z0-9_-]{2,40}$/.test(id)) {
+                setAddError('ID должен содержать 2–40 латинских букв, цифр, _ или -');
+                return;
+              }
+              if (players.some((p) => p.id.toLowerCase() === id)) {
+                setAddError('Игрок с таким ID уже есть в составе');
+                return;
+              }
+              onAddPlayer({
+                id,
+                nickname,
+                role: newRole,
+                isSub: newIsSub,
+                isCaptain: newIsCaptain,
+                bio: '',
+                joinedAt: /^\d{4}-\d{2}-\d{2}$/.test(newJoinedAt) ? newJoinedAt : undefined,
+                tiers: { S: [], A: [], B: [], C: [], D: [] },
+                updatedAt: new Date().toISOString(),
+              });
+              setAddOpen(false);
+            }}
+            className="w-full max-w-[420px] bg-[#131619] border border-[#262A30] rounded-[2px] overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[#262A30] bg-[#111315]">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-[#C6F02B]" />
+                <h2 className="font-display text-sm font-bold uppercase tracking-[0.1em] text-[#ECEFF2]">
+                  Добавить игрока
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddOpen(false)}
+                aria-label="Закрыть"
+                className="w-7 h-7 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-white hover:bg-[#1A1D21]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              {addError && (
+                <div className="px-3 py-2 text-xs text-rose-200 bg-rose-950/50 border border-rose-500/40 rounded-[2px]">
+                  {addError}
+                </div>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                  Никнейм
+                </span>
+                <input
+                  autoFocus
+                  value={newNick}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewNick(val);
+                    setAddError(null);
+                    if (!newIdTouched) setNewId(slugifyPlayerId(val));
+                  }}
+                  placeholder="Например, Shadow"
+                  maxLength={40}
+                  className="w-full h-9 px-3 text-sm bg-[#111315] border border-[#262A30] focus:border-[#C6F02B] focus:outline-none text-[#ECEFF2] rounded-[2px]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                  ID (латиница, для бота и ссылок)
+                </span>
+                <input
+                  value={newId}
+                  onChange={(e) => {
+                    setNewIdTouched(true);
+                    setNewId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
+                    setAddError(null);
+                  }}
+                  placeholder="shadow"
+                  maxLength={40}
+                  className="w-full h-8 px-3 text-xs font-mono bg-[#111315] border border-[#262A30] focus:border-[#C6F02B] focus:outline-none text-[#CFD4DC] rounded-[2px]"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                    Роль
+                  </span>
+                  <select
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value as LaneRole)}
+                    className="w-full h-9 px-2.5 text-xs bg-[#111315] border border-[#262A30] focus:border-[#C6F02B] focus:outline-none text-[#ECEFF2] rounded-[2px]"
+                  >
+                    {(['top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                    Дата вступления
+                  </span>
+                  <input
+                    type="date"
+                    value={newJoinedAt}
+                    onChange={(e) => setNewJoinedAt(e.target.value)}
+                    className="w-full h-9 px-2 text-xs font-mono bg-[#111315] border border-[#262A30] focus:border-[#C6F02B] focus:outline-none text-[#ECEFF2] rounded-[2px]"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewIsSub(false)}
+                  className={`h-8 text-[11px] font-mono font-bold uppercase tracking-[0.06em] rounded-[2px] border transition-colors ${
+                    !newIsSub
+                      ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#C6F02B]'
+                      : 'bg-[#111315] border-[#262A30] text-[#8E95A0]'
+                  }`}
+                >
+                  Основа
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewIsSub(true)}
+                  className={`h-8 text-[11px] font-mono font-bold uppercase tracking-[0.06em] rounded-[2px] border transition-colors ${
+                    newIsSub
+                      ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#C6F02B]'
+                      : 'bg-[#111315] border-[#262A30] text-[#8E95A0]'
+                  }`}
+                >
+                  Запас
+                </button>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-[#CFD4DC] cursor-pointer select-none pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={newIsCaptain}
+                  onChange={(e) => setNewIsCaptain(e.target.checked)}
+                  className="accent-[#C6F02B]"
+                />
+                <span>Капитан команды</span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#262A30]">
+                <button
+                  type="button"
+                  onClick={() => setAddOpen(false)}
+                  className="h-9 px-3.5 text-xs font-medium text-[#8E95A0] hover:text-white bg-[#15181C] border border-[#262A30] rounded-[2px]"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 px-4 text-xs font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px]"
+                >
+                  Добавить
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Main Roster */}
       <section className="space-y-2">
-        <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.1em] text-[#8E95A0]">
-          <span>Основной состав</span>
-          <span className="text-[#5F6670] tabular-nums">[{mainRoster.length}]</span>
+        <div className="text-[11px] font-mono uppercase tracking-[0.1em] text-[#8E95A0]">
+          Основной состав
         </div>
 
         <div className="border border-[#262A30] bg-[#15181C] rounded-[2px] divide-y divide-[#1E2227]">
-          <div className="hidden sm:grid sm:grid-cols-[2.5rem_1fr_7.5rem_8.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
-            <span>Слот</span>
+          <div className="hidden sm:grid sm:grid-cols-[1fr_7.5rem_8.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
             <span>Игрок / Роль</span>
             <span className="text-right">KDA / Игры</span>
             <span className="text-right">Пул S</span>
             <span />
           </div>
 
-          {mainRoster.map((player, idx) => (
+          {mainRoster.map((player) => (
             <RosterRow
               key={player.id}
-              slot={String(idx + 1).padStart(2, '0')}
               player={player}
               stats={playerStatsMap[player.id]}
               isMine={Boolean(editablePlayerId && player.id === editablePlayerId)}
@@ -639,16 +1137,14 @@ export function RosterView({
       {/* Subs */}
       {subs.length > 0 && (
         <section className="space-y-2">
-          <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.1em] text-[#8E95A0]">
-            <span>{ROLE_LABELS.sub}</span>
-            <span className="text-[#5F6670] tabular-nums">[{subs.length}]</span>
+          <div className="text-[11px] font-mono uppercase tracking-[0.1em] text-[#8E95A0]">
+            {ROLE_LABELS.sub}
           </div>
 
           <div className="border border-[#262A30] bg-[#15181C] rounded-[2px] divide-y divide-[#1E2227]">
-            {subs.map((player, idx) => (
+            {subs.map((player) => (
               <RosterRow
                 key={player.id}
-                slot={`S${idx + 1}`}
                 player={player}
                 stats={playerStatsMap[player.id]}
                 isMine={Boolean(editablePlayerId && player.id === editablePlayerId)}
@@ -663,13 +1159,11 @@ export function RosterView({
 }
 
 function RosterRow({
-  slot,
   player,
   stats,
   isMine,
   onOpen,
 }: {
-  slot: string;
   player: PlayerProfile;
   stats: ReturnType<typeof computePlayerStats> | undefined;
   isMine: boolean;
@@ -683,18 +1177,10 @@ function RosterRow({
   return (
     <button
       onClick={onOpen}
-      className={`group w-full grid grid-cols-[2rem_1fr_auto_1rem] sm:grid-cols-[2.5rem_1fr_7.5rem_8.5rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3 text-left transition-colors ${
+      className={`group w-full grid grid-cols-[1fr_auto_1rem] sm:grid-cols-[1fr_7.5rem_8.5rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3 text-left transition-colors ${
         isMine ? 'bg-[#C6F02B]/[0.04] hover:bg-[#C6F02B]/[0.08]' : 'hover:bg-[#1A1D21]'
       }`}
     >
-      <span
-        className={`font-mono text-[11px] tabular-nums ${
-          isMine ? 'text-[#C6F02B] font-bold' : 'text-[#5F6670]'
-        }`}
-      >
-        {slot}
-      </span>
-
       <div className="flex items-center gap-3 min-w-0">
         <PlayerAvatar
           playerId={player.id}
@@ -729,6 +1215,14 @@ function RosterRow({
             <span className="hidden md:inline text-[#5F6670] tabular-nums">
               {totalHeroes} героев
             </span>
+            {formatJoinedDate(player.joinedAt) && (
+              <>
+                <span className="hidden sm:inline text-[#262A30]">·</span>
+                <span className="hidden sm:inline text-[#6F7782] tabular-nums">
+                  с {formatJoinedDate(player.joinedAt)}
+                </span>
+              </>
+            )}
           </div>
         </div>
       </div>

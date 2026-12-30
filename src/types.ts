@@ -30,6 +30,7 @@ export interface PlayerProfile {
   isSub: boolean;
   isCaptain?: boolean;
   bio: string;
+  joinedAt?: string; // YYYY-MM-DD
   tiers: TierListMap;
   updatedAt?: string;
 }
@@ -322,5 +323,5 @@ export const TIER_META: Record<TierKey, { label: string; color: string; bg: stri
 };
 
 export const HERO_BANNER_URL = '/src/assets/images/hero_arena_mantis_1798135151318.jpg';
-export const TEAM_EMBLEM_URL = '/src/assets/images/mantis_emblem_1798135152390.jpg';
-export const MINIMAP_IMAGE_URL = '/src/assets/images/wildrift_minimap_styled_1798136145368.jpg';
+export const TEAM_EMBLEM_URL = '/assets/aistudio/1798492061595_b5267819.jpg';
+export const MINIMAP_IMAGE_URL = '/src/assets/images/wildrift_minimap_styled.webp';
