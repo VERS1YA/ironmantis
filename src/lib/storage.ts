@@ -11,7 +11,7 @@ import {
   Timestamp,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, isFirestoreOfflineError, OperationType } from './firebase';
 import { DEFAULT_DRAFTS, DEFAULT_EVENT, DEFAULT_MATCH, DEFAULT_PLAYERS } from '../data/defaults';
 import type {
   DraftPreset,
@@ -212,7 +212,7 @@ export async function saveSharedEventToCloud(uid: string, event: EventInfo): Pro
 export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
   const playersPath = 'players';
   try {
-    const q = query(collection(db, playersPath), where('isPublic', '==', true), limit(20));
+    const q = query(collection(db, playersPath), where('isPublic', '==', true), limit(30));
     const snap = await getDocs(q);
     if (snap.empty) return null;
 
@@ -313,7 +313,9 @@ export async function fetchUserWorkspace(uid: string): Promise<{
       };
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `${matchPath}/next`);
+    if (!isFirestoreOfflineError(error)) {
+      handleFirestoreError(error, OperationType.GET, `${matchPath}/next`);
+    }
   }
 
   const draftsPath = `users/${uid}/drafts`;
@@ -343,7 +345,9 @@ export async function fetchUserWorkspace(uid: string): Promise<{
         .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, draftsPath);
+    if (!isFirestoreOfflineError(error)) {
+      handleFirestoreError(error, OperationType.LIST, draftsPath);
+    }
   }
 
   const tacticsPath = `users/${uid}/tactics`;
@@ -367,7 +371,9 @@ export async function fetchUserWorkspace(uid: string): Promise<{
         .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, tacticsPath);
+    if (!isFirestoreOfflineError(error)) {
+      handleFirestoreError(error, OperationType.LIST, tacticsPath);
+    }
   }
 
   return { match, drafts, tactics };

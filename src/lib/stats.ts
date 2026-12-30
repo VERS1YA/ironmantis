@@ -25,6 +25,8 @@ export function computePlayerStats(
   let sumDamagePerMin = 0;
   let sumDamageTakenPerMin = 0;
   let sumTurretDamage = 0;
+  let sumPlayerKA = 0;
+  let sumTeamKills = 0;
 
   for (const match of matches) {
     const gamesToCount =
@@ -74,9 +76,21 @@ export function computePlayerStats(
           ? entry.damageTaken / durMin
           : 0;
 
-      totalKills += Number(entry.kills) || 0;
-      totalDeaths += Number(entry.deaths) || 0;
-      totalAssists += Number(entry.assists) || 0;
+      const pKills = Number(entry.kills) || 0;
+      const pDeaths = Number(entry.deaths) || 0;
+      const pAssists = Number(entry.assists) || 0;
+      const teamKills = (game.playerStats || []).reduce(
+        (acc, s) => acc + (Number(s.kills) || 0),
+        0
+      );
+      if (teamKills > 0) {
+        sumTeamKills += teamKills;
+        sumPlayerKA += pKills + pAssists;
+      }
+
+      totalKills += pKills;
+      totalDeaths += pDeaths;
+      totalAssists += pAssists;
       sumGoldPerMin += Number(gpm) || 0;
       sumDamagePerMin += Number(dpm) || 0;
       sumDamageTakenPerMin += Number(dtpm) || 0;
@@ -85,6 +99,8 @@ export function computePlayerStats(
   }
 
   const kda = games === 0 ? 0 : (totalKills + totalAssists) / Math.max(1, totalDeaths);
+  const killParticipation =
+    sumTeamKills === 0 ? 0 : Math.min(100, Math.round((sumPlayerKA / sumTeamKills) * 100));
 
   return {
     games,
@@ -106,6 +122,7 @@ export function computePlayerStats(
     avgDamagePerMin: games === 0 ? 0 : Math.round(sumDamagePerMin / games),
     avgDamageTakenPerMin: games === 0 ? 0 : Math.round(sumDamageTakenPerMin / games),
     avgTurretDamage: games === 0 ? 0 : Math.round(sumTurretDamage / games),
+    killParticipation,
   };
 }
 
@@ -116,6 +133,7 @@ export function formatPlayerStatsLines(stats: ComputedPlayerStats): string {
     `Медалей MVP/SVP: ${stats.mvpCount}/${stats.svpCount}`,
     `Оценок S/A: ${stats.sGradeCount}/${stats.aGradeCount}`,
     `KDA: ${stats.games === 0 ? '0' : stats.kda.toFixed(2)}`,
+    `Процент участий: ${stats.killParticipation}%`,
     `Золото/мин: ${formatNum(stats.avgGoldPerMin)}`,
     `Нанёс урон/мин: ${formatNum(stats.avgDamagePerMin)}`,
     `Принял урон/мин: ${formatNum(stats.avgDamageTakenPerMin)}`,

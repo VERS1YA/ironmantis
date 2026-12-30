@@ -13,7 +13,7 @@ const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
   app,
   {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true,
   },
   firebaseConfig.firestoreDatabaseId
@@ -84,6 +84,17 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const code = getFirebaseErrorCode(error);
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('the client is offline') ||
+    msg.includes('Could not reach Cloud Firestore backend')
+  );
+}
+
 export async function testFirestoreConnection(): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return;
@@ -92,11 +103,8 @@ export async function testFirestoreConnection(): Promise<void> {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     const code = getFirebaseErrorCode(error);
-    if (
-      code === 'unavailable' ||
-      (error instanceof Error && error.message.includes('the client is offline'))
-    ) {
-      // Transient connectivity issue — Firestore retries automatically and app uses local cache.
+    if (isFirestoreOfflineError(error) || code === 'permission-denied') {
+      // Transient connectivity issue or expected rules denial on probe doc — app uses local cache & server API.
       return;
     }
   }

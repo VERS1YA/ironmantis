@@ -28,6 +28,7 @@ import { DEFAULT_LINEUP_IDS } from './data/defaults';
 import {
   auth,
   isAdminUser,
+  isFirestoreOfflineError,
   signInWithGoogle,
   signOutUser,
   testFirestoreConnection,
@@ -214,6 +215,20 @@ function AppShell() {
     }
   }, [isTeamMember, activeTab]);
 
+  const countTierChamps = useCallback(
+    (t?: { S?: string[]; A?: string[]; B?: string[]; C?: string[]; D?: string[] }): number => {
+      if (!t) return 0;
+      return (
+        (Array.isArray(t.S) ? t.S.length : 0) +
+        (Array.isArray(t.A) ? t.A.length : 0) +
+        (Array.isArray(t.B) ? t.B.length : 0) +
+        (Array.isArray(t.C) ? t.C.length : 0) +
+        (Array.isArray(t.D) ? t.D.length : 0)
+      );
+    },
+    []
+  );
+
   const mergeServerTiers = useCallback(
     (base: PlayerProfile[], overrides: Record<string, ServerPlayerTiers>): PlayerProfile[] => {
       if (!overrides || Object.keys(overrides).length === 0) return base;
@@ -223,7 +238,10 @@ function AppShell() {
         if (!remote) return p;
         const remoteTime = new Date(remote.updatedAt).getTime() || 0;
         const localTime = p.updatedAt ? new Date(p.updatedAt).getTime() || 0 : 0;
-        if (remoteTime >= localTime) {
+        const localCount = countTierChamps(p.tiers);
+        const remoteCount = countTierChamps(remote);
+        // Prefer server tiers if newer/equal OR if base has empty tiers (e.g. metadata-only bump or blank roster fallback) while server has saved pools
+        if (remoteTime >= localTime || (localCount === 0 && remoteCount > 0)) {
           changed = true;
           return {
             ...p,
@@ -234,14 +252,14 @@ function AppShell() {
               C: remote.C,
               D: remote.D,
             },
-            updatedAt: remote.updatedAt,
+            updatedAt: remoteTime >= localTime ? remote.updatedAt : p.updatedAt || remote.updatedAt,
           };
         }
         return p;
       });
       return changed ? next : base;
     },
-    []
+    [countTierChamps]
   );
 
   const handleTelegramSessionLinked = useCallback(
@@ -360,18 +378,41 @@ function AppShell() {
             // storage unavailable
           }
         }
-        let base = shared && shared.length > 0 ? shared : localStore.getPlayers();
-        if ((!shared || shared.length === 0) && serverRoster?.custom && serverRoster.roster.length > 0) {
-          base = serverRoster.roster.map((rp) => ({
-            id: rp.id,
-            nickname: rp.nickname,
-            role: rp.role === 'flex' ? 'mid' : rp.role,
-            isSub: rp.isSub,
-            isCaptain: rp.isCaptain,
-            bio: rp.bio || '',
-            joinedAt: rp.joinedAt,
-            tiers: { S: [], A: [], B: [], C: [], D: [] },
-          }));
+        const localPlayers = localStore.getPlayers();
+        const localById: Record<string, PlayerProfile> = {};
+        for (const lp of localPlayers) localById[lp.id] = lp;
+
+        let base: PlayerProfile[];
+        if (shared && shared.length > 0) {
+          base = shared.map((sp) => {
+            const lp = localById[sp.id];
+            if (
+              lp &&
+              countTierChamps(sp.tiers) === 0 &&
+              countTierChamps(lp.tiers) > 0 &&
+              !tiers[sp.id]
+            ) {
+              return { ...sp, tiers: lp.tiers, updatedAt: lp.updatedAt || sp.updatedAt };
+            }
+            return sp;
+          });
+        } else if (serverRoster?.custom && serverRoster.roster.length > 0) {
+          base = serverRoster.roster.map((rp) => {
+            const lp = localById[rp.id];
+            return {
+              id: rp.id,
+              nickname: rp.nickname,
+              role: rp.role === 'flex' ? 'mid' : rp.role,
+              isSub: rp.isSub,
+              isCaptain: rp.isCaptain,
+              bio: rp.bio || lp?.bio || '',
+              joinedAt: rp.joinedAt ?? lp?.joinedAt,
+              tiers: lp?.tiers ?? { S: [], A: [], B: [], C: [], D: [] },
+              updatedAt: lp?.updatedAt,
+            };
+          });
+        } else {
+          base = localPlayers;
         }
         const merged = mergeServerTiers(base, tiers);
         if (
@@ -417,7 +458,7 @@ function AppShell() {
     } catch {
       // storage unavailable
     }
-  }, [checkStoredTelegramSession]);
+  }, [checkStoredTelegramSession, countTierChamps, mergeServerTiers]);
 
   // Load team games only for authenticated team members (admin or Telegram-linked player)
   useEffect(() => {
@@ -496,8 +537,24 @@ function AppShell() {
           fetchSharedPlayers(),
           fetchServerPlayerTiers(),
         ]);
+        const localPlayers = localStore.getPlayers();
+        const localById: Record<string, PlayerProfile> = {};
+        for (const lp of localPlayers) localById[lp.id] = lp;
         const basePlayers =
-          sharedPlayers && sharedPlayers.length > 0 ? sharedPlayers : localStore.getPlayers();
+          sharedPlayers && sharedPlayers.length > 0
+            ? sharedPlayers.map((sp) => {
+                const lp = localById[sp.id];
+                if (
+                  lp &&
+                  countTierChamps(sp.tiers) === 0 &&
+                  countTierChamps(lp.tiers) > 0 &&
+                  !serverTiers[sp.id]
+                ) {
+                  return { ...sp, tiers: lp.tiers, updatedAt: lp.updatedAt || sp.updatedAt };
+                }
+                return sp;
+              })
+            : localPlayers;
         const mergedPlayers = mergeServerTiers(basePlayers, serverTiers);
         if ((sharedPlayers && sharedPlayers.length > 0) || mergedPlayers !== basePlayers) {
           setPlayers(mergedPlayers);
@@ -533,7 +590,9 @@ function AppShell() {
           localStore.setTactics(cloud.tactics);
         }
       } catch (err) {
-        console.error('Failed to sync Iron Mantis workspace:', err);
+        if (!isFirestoreOfflineError(err)) {
+          console.error('Failed to sync Iron Mantis workspace:', err);
+        }
       } finally {
         setSyncing(false);
       }
@@ -668,6 +727,30 @@ function AppShell() {
         localStore.setEvent(data.scheduleEvent);
       }
 
+      let restoredTacticsToWrite: TacticSetup[] = [];
+      if (Array.isArray(data.tactics)) {
+        if (mode === 'replace') {
+          restoredTacticsToWrite = data.tactics;
+          setTactics(data.tactics);
+          localStore.setTactics(data.tactics);
+        } else {
+          const byId: Record<string, TacticSetup> = {};
+          for (const t of tactics) byId[t.id] = t;
+          for (const inc of data.tactics) {
+            const prev = byId[inc.id];
+            if (!prev || new Date(inc.updatedAt).getTime() >= new Date(prev.updatedAt).getTime()) {
+              byId[inc.id] = inc;
+              restoredTacticsToWrite.push(inc);
+            }
+          }
+          const mergedTactics = Object.values(byId).sort(
+            (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+          );
+          setTactics(mergedTactics);
+          localStore.setTactics(mergedTactics);
+        }
+      }
+
       if (user && isAdminUser(user)) {
         const tasks: Promise<unknown>[] = updatedPlayersList.map((p) =>
           saveSharedPlayerToCloud(user.uid, p)
@@ -683,14 +766,31 @@ function AppShell() {
         if (data.scheduleEvent) {
           tasks.push(saveSharedEventToCloud(user.uid, data.scheduleEvent));
         }
+        if (Array.isArray(data.tactics)) {
+          for (const t of restoredTacticsToWrite) {
+            tasks.push(saveTacticToCloud(user.uid, t));
+          }
+          if (mode === 'replace') {
+            const keptTacticIds = new Set(data.tactics.map((t) => t.id));
+            for (const oldT of tactics) {
+              if (!keptTacticIds.has(oldT.id)) {
+                tasks.push(deleteTacticFromCloud(user.uid, oldT.id));
+              }
+            }
+          }
+        }
         const results = await Promise.allSettled(tasks);
         const failed = results.some((r) => r.status === 'rejected');
         if (failed) {
           console.error('Some Firestore writes failed during backup restore', results);
         }
       }
+
+      if (data.lobbies && Object.keys(data.lobbies).length > 0) {
+        void refreshTelegramReactions();
+      }
     },
-    [players, user]
+    [players, tactics, user, refreshTelegramReactions]
   );
 
   const handleSaveMatch = useCallback(
@@ -1284,6 +1384,7 @@ function AppShell() {
         formerPlayers={formerPlayers}
         matches={matches}
         drafts={drafts}
+        tactics={tactics}
         event={event}
         onRestored={handleBackupRestored}
       />

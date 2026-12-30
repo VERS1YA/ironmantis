@@ -208,7 +208,7 @@ export function ChampionStatsPanel({ matches }: ChampionStatsPanelProps) {
                       {champ.name}
                     </div>
                     <div className="text-[10px] font-mono tabular-nums text-amber-300 mt-0.5">
-                      {row.bansAgainst} · {banRate}%
+                      {row.bansAgainst} {banRate}%
                     </div>
                   </div>
                 </div>
@@ -313,12 +313,10 @@ export function ChampionStatsPanel({ matches }: ChampionStatsPanelProps) {
                       <div className="sm:hidden text-[10px] font-mono tabular-nums text-[#8E95A0] mt-0.5">
                         {row.games > 0 ? (
                           <>
-                            <span className={winRateTextColor(row.winRate)}>{row.winRate}%</span>
-                            <span className="mx-1 text-[#3A404A]">·</span>
+                            <span className={winRateTextColor(row.winRate)}>{row.winRate}%</span>{' '}
                             <span>
                               {row.wins}W/{row.losses}L
-                            </span>
-                            <span className="mx-1 text-[#3A404A]">·</span>
+                            </span>{' '}
                             <span>KDA {row.kda.toFixed(1)}</span>
                           </>
                         ) : (

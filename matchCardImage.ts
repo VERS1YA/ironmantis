@@ -92,7 +92,7 @@ function formatDateTimeRu(iso?: string): string {
       hour12: false,
       timeZone: 'Europe/Moscow',
     }).format(d);
-    return `${datePart} · ${timePart} МСК`;
+    return `${datePart}  ${timePart} МСК`;
   } catch {
     return d.toISOString().slice(0, 10);
   }
@@ -543,7 +543,7 @@ export async function renderMatchCardPng(
     fontSizePx: 13,
   });
   const dateShort = formatDateRu(match.playedAt);
-  const topRightText = dateShort ? `${formatLabel}  ·  ${dateShort}` : formatLabel;
+  const topRightText = dateShort ? `${formatLabel}   ${dateShort}` : formatLabel;
   const topRightImg = await renderTextImage({
     text: topRightText,
     color: '#D4D8DD',
@@ -724,8 +724,8 @@ export async function renderMatchCardPng(
         fontSizePx: 13,
       });
       const metaText = isMultiMap
-        ? `${mvp.kdaText} · К${mvp.mapNumber}`
-        : `${mvp.medal} · ${mvp.kdaText}`;
+        ? `${mvp.kdaText}  К${mvp.mapNumber}`
+        : `${mvp.medal}  ${mvp.kdaText}`;
       const metaImg = await renderTextImage({
         text: metaText,
         color: chipColor,
@@ -1000,7 +1000,7 @@ export async function renderMatchCardPng(
   // Footer
   const footerY = footerLineY + 12;
   const footLeft = await renderTextImage({
-    text: 'IRON MANTIS  ·  WILD RIFT',
+    text: 'IRON MANTIS   WILD RIFT',
     color: '#5F6670',
     bold: true,
     fontSizePx: 12,

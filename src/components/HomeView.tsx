@@ -62,19 +62,46 @@ function getCategoryMeta(category: EventCategory) {
   return CATEGORY_OPTIONS.find((c) => c.id === normalized) || CATEGORY_OPTIONS[1];
 }
 
+function pluralRu(n: number, one: string, few: string, many: string): string {
+  const abs = Math.abs(Math.floor(n)) % 100;
+  const mod10 = abs % 10;
+  if (abs >= 11 && abs <= 19) return many;
+  if (mod10 === 1) return one;
+  if (mod10 >= 2 && mod10 <= 4) return few;
+  return many;
+}
+
 function formatCountdown(targetIso: string, now: number) {
   const diff = new Date(targetIso).getTime() - now;
   if (Number.isNaN(diff) || diff <= 0) {
-    return { expired: true, days: '00', hours: '00', minutes: '00', seconds: '00' };
+    return {
+      expired: true,
+      days: '00',
+      hours: '00',
+      minutes: '00',
+      seconds: '00',
+      daysNum: 0,
+      hoursNum: 0,
+      minutesNum: 0,
+      secondsNum: 0,
+    };
   }
   const totalSec = Math.floor(diff / 1000);
+  const daysNum = Math.floor(totalSec / 86400);
+  const hoursNum = Math.floor((totalSec % 86400) / 3600);
+  const minutesNum = Math.floor((totalSec % 3600) / 60);
+  const secondsNum = totalSec % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
   return {
     expired: false,
-    days: pad(Math.floor(totalSec / 86400)),
-    hours: pad(Math.floor((totalSec % 86400) / 3600)),
-    minutes: pad(Math.floor((totalSec % 3600) / 60)),
-    seconds: pad(totalSec % 60),
+    days: pad(daysNum),
+    hours: pad(hoursNum),
+    minutes: pad(minutesNum),
+    seconds: pad(secondsNum),
+    daysNum,
+    hoursNum,
+    minutesNum,
+    secondsNum,
   };
 }
 
@@ -208,10 +235,7 @@ export function HomeView({
           {/* Header bar */}
           <div className="relative z-10 flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 border-b border-[#262A30]/90 bg-[#131619]/85">
             <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.08em] text-[#8E95A0] min-w-0">
-              <span className="text-[#5F6670]">00</span>
-              <span aria-hidden="true" className="text-[#262A30]">/</span>
               <span className="truncate">Ближайшее событие</span>
-              <span aria-hidden="true" className="text-[#262A30]">·</span>
               <span
                 className={`font-semibold shrink-0 inline-flex items-center gap-1.5 ${
                   countdown.expired ? 'text-[#C6F02B]' : 'text-[#ECEFF2]'
@@ -274,13 +298,10 @@ export function HomeView({
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-mono text-[#8E95A0] tabular-nums">
                   <span className="text-[#D4D8DD]">{formattedDate}</span>
                   {showEventOpponent && (
-                    <>
-                      <span className="text-[#3A404A]">·</span>
-                      <span className="text-[#ECEFF2]">
-                        <span className="text-[#8E95A0]">vs </span>
-                        <span className="font-semibold text-[#C6F02B]">{event.opponent}</span>
-                      </span>
-                    </>
+                    <span className="text-[#ECEFF2]">
+                      <span className="text-[#8E95A0]">vs </span>
+                      <span className="font-semibold text-[#C6F02B]">{event.opponent}</span>
+                    </span>
                   )}
                 </div>
 
@@ -303,7 +324,7 @@ export function HomeView({
                             key={m.id}
                             type="button"
                             onClick={() => onNavigate('matches')}
-                            title={`vs ${m.opponent} · ${m.score}`}
+                            title={`vs ${m.opponent} ${m.score}`}
                             className={`w-5 h-5 rounded-[2px] text-[10px] font-mono font-bold inline-flex items-center justify-center border transition-transform hover:scale-110 ${
                               isWin
                                 ? 'bg-[#C6F02B]/15 border-[#C6F02B]/45 text-[#C6F02B]'
@@ -330,24 +351,40 @@ export function HomeView({
                       <span className="text-[#C6F02B] font-semibold">LIVE</span>
                     </>
                   ) : (
-                    <span className="text-[#6F7782]">ДО НАЧАЛА · МСК</span>
+                    <span className="text-[#6F7782]">ДО НАЧАЛА</span>
                   )}
                 </div>
 
                 <div className="grid grid-cols-4 gap-1.5">
                   {(
                     [
-                      { key: 'd', val: countdown.days, label: 'ДН' },
-                      { key: 'h', val: countdown.hours, label: 'ЧС' },
-                      { key: 'm', val: countdown.minutes, label: 'МН' },
-                      { key: 's', val: countdown.seconds, label: 'СК' },
+                      {
+                        key: 'd',
+                        val: countdown.days,
+                        label: pluralRu(countdown.daysNum, 'день', 'дня', 'дней'),
+                      },
+                      {
+                        key: 'h',
+                        val: countdown.hours,
+                        label: pluralRu(countdown.hoursNum, 'час', 'часа', 'часов'),
+                      },
+                      {
+                        key: 'm',
+                        val: countdown.minutes,
+                        label: pluralRu(countdown.minutesNum, 'минута', 'минуты', 'минут'),
+                      },
+                      {
+                        key: 's',
+                        val: countdown.seconds,
+                        label: pluralRu(countdown.secondsNum, 'секунда', 'секунды', 'секунд'),
+                      },
                     ] as const
                   ).map((unit) => {
                     const isSec = unit.key === 's';
                     return (
                       <div
                         key={unit.key}
-                        className={`min-w-[46px] px-1.5 py-1 rounded-[2px] border text-center ${
+                        className={`min-w-[58px] sm:min-w-[64px] px-1.5 py-1.5 rounded-[2px] border text-center ${
                           isSec && countdown.expired
                             ? 'bg-[#C6F02B]/10 border-[#C6F02B]/40'
                             : 'bg-[#15181C] border-[#262A30]'
@@ -363,7 +400,7 @@ export function HomeView({
                             {unit.val}
                           </span>
                         </div>
-                        <div className="text-[9px] font-mono uppercase tracking-[0.08em] text-[#5F6670] leading-none mt-0.5">
+                        <div className="text-[9px] font-mono lowercase tracking-[0.03em] text-[#5F6670] leading-none mt-1 whitespace-nowrap">
                           {unit.label}
                         </div>
                       </div>
@@ -449,7 +486,6 @@ export function HomeView({
                       <span style={{ color: roleColor }} className="font-semibold">
                         {player.role === 'sub' ? 'SUB' : ROLE_SHORT[player.role]}
                       </span>
-                      <span className="text-[#262A30]">·</span>
                       <span className="text-[#5F6670] uppercase tracking-[0.06em]">
                         Основа
                       </span>

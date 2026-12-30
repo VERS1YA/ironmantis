@@ -627,10 +627,7 @@ export function LobbyView({
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#8E95A0] font-mono tabular-nums">
                         <span>{formatLobbyDate(lobby.scheduledAt)}</span>
                         {countdown && (
-                          <>
-                            <span className="text-[#262A30]">·</span>
-                            <span className="text-[#C6F02B]">{countdown}</span>
-                          </>
+                          <span className="text-[#C6F02B]">{countdown}</span>
                         )}
                       </div>
                     </div>

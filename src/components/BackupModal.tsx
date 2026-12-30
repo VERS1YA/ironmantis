@@ -23,6 +23,7 @@ import type {
   FormerPlayerEntry,
   MatchResultRecord,
   PlayerProfile,
+  TacticSetup,
 } from '../types';
 
 export interface RestoredBackupData {
@@ -32,6 +33,8 @@ export interface RestoredBackupData {
   matches: MatchResultRecord[];
   teamDrafts: DraftPreset[];
   scheduleEvent: EventInfo | null;
+  lobbies?: Record<string, unknown>;
+  tactics?: TacticSetup[];
 }
 
 interface BackupModalProps {
@@ -41,6 +44,7 @@ interface BackupModalProps {
   formerPlayers?: FormerPlayerEntry[];
   matches: MatchResultRecord[];
   drafts: DraftPreset[];
+  tactics?: TacticSetup[];
   event: EventInfo;
   onRestored: (data: RestoredBackupData, mode: 'merge' | 'replace') => Promise<void> | void;
 }
@@ -98,6 +102,35 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
+function sanitizeBackupTactics(raw: unknown): TacticSetup[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TacticSetup[] = [];
+  const seen = new Set<string>();
+  const nowIso = new Date().toISOString();
+  for (const item of raw) {
+    if (out.length >= 30 || !isPlainRecord(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim().slice(0, 64) : '';
+    const name = typeof item.name === 'string' ? item.name.trim().slice(0, 80) : '';
+    if (!id || !name || seen.has(id) || !/^[a-zA-Z0-9_-]+$/.test(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      draftName: typeof item.draftName === 'string' ? item.draftName.slice(0, 80) : '',
+      tokens: Array.isArray(item.tokens) ? (item.tokens.slice(0, 50) as TacticSetup['tokens']) : [],
+      destroyedTowers: Array.isArray(item.destroyedTowers)
+        ? item.destroyedTowers.slice(0, 24).map(String)
+        : [],
+      notes: typeof item.notes === 'string' ? item.notes.slice(0, 400) : '',
+      updatedAt:
+        typeof item.updatedAt === 'string' && !Number.isNaN(new Date(item.updatedAt).getTime())
+          ? item.updatedAt
+          : nowIso,
+    });
+  }
+  return out;
+}
+
 function countBackupItems(payload: AdminBackupPayload): AdminBackupCounts {
   const d = payload.data;
   return {
@@ -107,6 +140,8 @@ function countBackupItems(payload: AdminBackupPayload): AdminBackupCounts {
     matches: isPlainRecord(d.matches) ? Object.keys(d.matches).length : 0,
     drafts: isPlainRecord(d.teamDrafts) ? Object.keys(d.teamDrafts).length : 0,
     schedule: Boolean(d.scheduleEvent && isPlainRecord(d.scheduleEvent)),
+    lobbies: isPlainRecord(d.lobbies) ? Object.keys(d.lobbies).length : 0,
+    tactics: Array.isArray(d.tactics) ? d.tactics.length : 0,
     links: isPlainRecord(d.playerLinks) ? Object.keys(d.playerLinks).length : 0,
   };
 }
@@ -142,6 +177,7 @@ export function BackupModal({
   formerPlayers = [],
   matches,
   drafts,
+  tactics = [],
   event,
   onRestored,
 }: BackupModalProps) {
@@ -161,12 +197,14 @@ export function BackupModal({
     const filledTiers = players.filter((p) => countChampionsInTiers(p.tiers) > 0).length;
     return {
       roster: players.length,
+      formerPlayers: formerPlayers.length,
       tiers: filledTiers,
       matches: matches.length,
       drafts: drafts.length,
+      tactics: tactics.length,
       hasSchedule: Boolean(event?.title?.trim()),
     };
-  }, [players, matches, drafts, event]);
+  }, [players, formerPlayers, matches, drafts, tactics, event]);
 
   useEffect(() => {
     if (!open) return;
@@ -219,6 +257,7 @@ export function BackupModal({
         } else {
           if (!existing.joinedAt && p.joinedAt) existing.joinedAt = p.joinedAt;
           if (!existing.bio && p.bio) existing.bio = p.bio;
+          if (!existing.isCaptain && p.isCaptain) existing.isCaptain = true;
         }
       }
 
@@ -253,6 +292,24 @@ export function BackupModal({
         if (!formerById.has(fp.id)) formerById.set(fp.id, fp);
       }
 
+      const mergedMatches: Record<string, MatchResultRecord> = {
+        ...(isPlainRecord(res.backup.data.matches) ? res.backup.data.matches : {}),
+      };
+      for (const m of matches) {
+        if (m?.id && !mergedMatches[m.id]) {
+          mergedMatches[m.id] = m;
+        }
+      }
+
+      const mergedDrafts: Record<string, DraftPreset> = {
+        ...(isPlainRecord(res.backup.data.teamDrafts) ? res.backup.data.teamDrafts : {}),
+      };
+      for (const d of drafts) {
+        if (d?.id && !mergedDrafts[d.id]) {
+          mergedDrafts[d.id] = d;
+        }
+      }
+
       const mergedPayload: AdminBackupPayload = {
         ...res.backup,
         data: {
@@ -263,6 +320,9 @@ export function BackupModal({
             role: fp.role,
           })),
           playerTiers: mergedTiers,
+          matches: mergedMatches,
+          teamDrafts: mergedDrafts,
+          tactics: sanitizeBackupTactics(tactics),
           scheduleEvent: res.backup.data.scheduleEvent || (event?.title?.trim() ? event : null),
         },
       };
@@ -282,7 +342,7 @@ export function BackupModal({
       const counts = countBackupItems(mergedPayload);
       setStatusMessage({
         type: 'success',
-        text: `Файл скачан: состав — ${counts.roster ?? 0}, тирлистов — ${counts.tiers}, матчей — ${counts.matches}, драфтов — ${counts.drafts}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
+        text: `Файл скачан: состав — ${counts.roster ?? 0}, бывшие — ${counts.formerPlayers ?? 0}, тирлистов — ${counts.tiers}, матчей — ${counts.matches}, драфтов — ${counts.drafts}, схем — ${counts.tactics ?? 0}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
       });
     } finally {
       setDownloading(false);
@@ -327,19 +387,35 @@ export function BackupModal({
         return;
       }
 
-      await onRestored(res.data, mode);
+      const restoredTactics = Array.isArray(parsedBackup.data.tactics)
+        ? sanitizeBackupTactics(parsedBackup.data.tactics)
+        : undefined;
+      await onRestored(
+        {
+          ...res.data,
+          formerPlayers: res.data.formerPlayers?.map((fp) => ({
+            ...fp,
+            role: fp.role === 'flex' ? 'sub' : fp.role,
+          })),
+          ...(restoredTactics !== undefined ? { tactics: restoredTactics } : {}),
+        },
+        mode
+      );
 
       const counts = res.counts || {
         roster: res.data.roster?.length || 0,
+        formerPlayers: res.data.formerPlayers?.length || 0,
         tiers: Object.keys(res.data.playerTiers).length,
         matches: res.data.matches.length,
         drafts: res.data.teamDrafts.length,
         schedule: Boolean(res.data.scheduleEvent),
+        lobbies: isPlainRecord(res.data.lobbies) ? Object.keys(res.data.lobbies).length : 0,
         links: 0,
       };
+      const tacticsSuffix = restoredTactics !== undefined ? `, схем — ${restoredTactics.length}` : '';
       setStatusMessage({
         type: 'success',
-        text: `Восстановлено (${mode === 'replace' ? 'замена' : 'объединение'}): состав — ${counts.roster ?? (res.data.roster?.length || 0)}, тирлистов — ${counts.tiers}, матчей — ${counts.matches}, драфтов — ${counts.drafts}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
+        text: `Восстановлено (${mode === 'replace' ? 'замена' : 'объединение'}): состав — ${counts.roster ?? (res.data.roster?.length || 0)}, бывшие — ${counts.formerPlayers ?? 0}, тирлистов — ${counts.tiers}, матчей — ${counts.matches}, драфтов — ${counts.drafts}${tacticsSuffix}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
       });
       resetFileSelection();
     } finally {
@@ -410,12 +486,12 @@ export function BackupModal({
                   Скачать бэкап (JSON)
                 </h3>
                 <p className="mt-1 text-[11px] text-[#8E95A0] leading-relaxed">
-                  Сохраняет состав, тирлисты, матчи (карты, баны, статистику), драфты, расписание и привязки Telegram. Лобби хранятся отдельно в Firestore, схемы карты — локально/в аккаунте. Ключи и сессии не включаются.
+                  Сохраняет состав, бывших игроков, тирлисты, матчи (карты, баны, статистику, MVP и S/A), драфты, схемы карты, расписание, лобби Telegram и привязки. Ключи и сессии не включаются.
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               <div className="px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
                 <div className="text-[10px] uppercase tracking-[0.06em] text-[#6F7782]">Состав</div>
                 <div className="mt-0.5 text-sm font-bold text-[#ECEFF2] tabular-nums">
@@ -440,7 +516,13 @@ export function BackupModal({
                   {liveCounts.drafts}
                 </div>
               </div>
-              <div className="col-span-2 sm:col-span-1 px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
+              <div className="px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
+                <div className="text-[10px] uppercase tracking-[0.06em] text-[#6F7782]">Схемы</div>
+                <div className="mt-0.5 text-sm font-bold text-[#ECEFF2] tabular-nums">
+                  {liveCounts.tactics}
+                </div>
+              </div>
+              <div className="px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
                 <div className="text-[10px] uppercase tracking-[0.06em] text-[#6F7782]">План</div>
                 <div className="mt-0.5 text-sm font-bold text-[#ECEFF2]">
                   {liveCounts.hasSchedule ? 'Есть' : 'Нет'}
@@ -520,11 +602,17 @@ export function BackupModal({
                       {formatBackupDate(parsedBackup.exportedAt)}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-1">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 pt-1">
                     <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
                       <div className="text-[9px] uppercase text-[#6F7782]">Состав</div>
                       <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
                         {previewCounts.roster ?? 0}
+                      </div>
+                    </div>
+                    <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
+                      <div className="text-[9px] uppercase text-[#6F7782]">Бывшие</div>
+                      <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
+                        {previewCounts.formerPlayers ?? 0}
                       </div>
                     </div>
                     <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
@@ -546,15 +634,21 @@ export function BackupModal({
                       </div>
                     </div>
                     <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
-                      <div className="text-[9px] uppercase text-[#6F7782]">План</div>
-                      <div className="text-xs font-bold text-[#ECEFF2]">
-                        {previewCounts.schedule ? 'Есть' : 'Нет'}
+                      <div className="text-[9px] uppercase text-[#6F7782]">Схемы</div>
+                      <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
+                        {previewCounts.tactics ?? 0}
                       </div>
                     </div>
                     <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
-                      <div className="text-[9px] uppercase text-[#6F7782]">Связи</div>
+                      <div className="text-[9px] uppercase text-[#6F7782]">Лобби TG</div>
                       <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
-                        {previewCounts.links}
+                        {previewCounts.lobbies ?? 0}
+                      </div>
+                    </div>
+                    <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
+                      <div className="text-[9px] uppercase text-[#6F7782]">План / Связи</div>
+                      <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
+                        {previewCounts.schedule ? 'Есть' : 'Нет'} / {previewCounts.links}
                       </div>
                     </div>
                   </div>

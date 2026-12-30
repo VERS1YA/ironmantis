@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart3,
   ChevronDown,
@@ -16,7 +17,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { CHAMPIONS, getChampion } from '../data/champions';
+import { getChampion } from '../data/champions';
 import { parseDurationSeconds } from '../lib/stats';
 import { downloadMatchCardPng, sendMatchCardApi } from '../lib/telegram';
 import type {
@@ -32,9 +33,15 @@ import type {
 } from '../types';
 import { LANE_ORDER, ROLE_SHORT } from '../types';
 import { ChampionBadge } from './ChampionBadge';
+import {
+  ChampionPickerModal,
+  type PickerAccent,
+  type UsedChampionTag,
+} from './ChampionPickerModal';
 import { ChampionStatsPanel } from './ChampionStatsPanel';
 import { PlayerAvatar } from './PlayerAvatar';
 import { RoleIcon } from './RoleIcon';
+import { TacticalSelect, type TacticalSelectOption } from './TacticalSelect';
 
 interface MatchesViewProps {
   matches: MatchResultRecord[];
@@ -50,8 +57,6 @@ interface MatchesViewProps {
 
 const MATCH_DRAFT_STORAGE_KEY = 'iron_mantis_match_draft_v2';
 const LEGACY_DRAFT_STORAGE_KEY = 'iron_mantis_match_draft_v1';
-
-const SORTED_CHAMPIONS = [...CHAMPIONS].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 
 const FORMAT_OPTIONS: { value: 'BO1' | 'BO3' | 'BO5'; label: string }[] = [
   { value: 'BO1', label: 'БО1' },
@@ -98,6 +103,8 @@ interface EnemyRowForm {
   damageDealt: number;
   damageTaken: number;
   turretDamage: number;
+  medal: MatchMedal;
+  grade: MatchGrade;
 }
 
 interface MapFormState {
@@ -200,6 +207,8 @@ function createEmptyEnemyRow(role: LaneRole): EnemyRowForm {
     damageDealt: 0,
     damageTaken: 0,
     turretDamage: 0,
+    medal: 'none',
+    grade: 'none',
   };
 }
 
@@ -258,7 +267,9 @@ function hasMapContent(map: MapFormState): boolean {
         r.gold > 0 ||
         r.damageDealt > 0 ||
         r.damageTaken > 0 ||
-        r.turretDamage > 0
+        r.turretDamage > 0 ||
+        r.medal !== 'none' ||
+        r.grade !== 'none'
     )
   ) {
     return true;
@@ -353,6 +364,8 @@ function buildRowsFromStats(
       damageDealt: st.damageDealt || 0,
       damageTaken: st.damageTaken || 0,
       turretDamage: st.turretDamage || 0,
+      medal: st.medal || 'none',
+      grade: st.grade || 'none',
     };
   });
 
@@ -603,6 +616,8 @@ function serializeMap(map: MapFormState, mapNumber: number): MatchMapRecord {
     role: r.role,
     nickname: r.nickname.trim(),
     ...(r.championId ? { championId: r.championId } : {}),
+    medal: r.medal,
+    grade: r.grade,
     kills: r.kills,
     deaths: r.deaths,
     assists: r.assists,
@@ -649,6 +664,15 @@ export function MatchesView({
   const [sendingCardId, setSendingCardId] = useState<string | null>(null);
   const [cardNotice, setCardNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [champPicker, setChampPicker] = useState<{
+    kind: 'blueBan' | 'redBan' | 'our' | 'enemy';
+    index: number;
+    title: string;
+    selectedId: string;
+    clearLabel: string;
+    accent: PickerAccent;
+    initialRole: 'all' | LaneRole;
+  } | null>(null);
   const skipPersistOnce = useRef(false);
 
   useEffect(() => {
@@ -1153,7 +1177,15 @@ export function MatchesView({
             const redBans = shownMap.redBans || [];
             const hasBans = blueBans.some(Boolean) || redBans.some(Boolean);
             const hasEnemies = (shownMap.enemyStats || []).some(
-              (e) => e.nickname || e.championId || e.kills || e.deaths || e.assists || e.gold
+              (e) =>
+                e.nickname ||
+                e.championId ||
+                e.kills ||
+                e.deaths ||
+                e.assists ||
+                e.gold ||
+                (e.medal && e.medal !== 'none') ||
+                (e.grade && e.grade !== 'none')
             );
             const durMin = parseDurationSeconds(shownMap.duration) / 60;
 
@@ -1189,35 +1221,22 @@ export function MatchesView({
                       </h2>
                       <div className="text-xs text-[#8E95A0] flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span>{formatMatchDateShort(match.playedAt)}</span>
-                        <span className="text-[#262A30]">·</span>
                         <span className="font-mono">{FORMAT_LABEL_MAP[match.format] || match.format}</span>
                         {!showMapTabs && match.ourSide && (
-                          <>
-                            <span className="text-[#262A30]">·</span>
-                            <span className={match.ourSide === 'blue' ? 'text-sky-400' : 'text-rose-400'}>
-                              {match.ourSide === 'blue' ? 'Синяя сторона' : 'Красная сторона'}
-                            </span>
-                          </>
+                          <span className={match.ourSide === 'blue' ? 'text-sky-400' : 'text-rose-400'}>
+                            {match.ourSide === 'blue' ? 'Синяя сторона' : 'Красная сторона'}
+                          </span>
                         )}
                         {!showMapTabs && match.duration && (
-                          <>
-                            <span className="text-[#262A30]">·</span>
-                            <span className="font-mono tabular-nums">{match.duration}</span>
-                          </>
+                          <span className="font-mono tabular-nums">{match.duration}</span>
                         )}
                         {showMapTabs && (
-                          <>
-                            <span className="text-[#262A30]">·</span>
-                            <span className="font-mono tabular-nums text-[#D4D8DD]">
-                              {mapsList.length} {mapsList.length < 5 ? 'карты' : 'карт'}
-                            </span>
-                          </>
+                          <span className="font-mono tabular-nums text-[#D4D8DD]">
+                            {mapsList.length} {mapsList.length < 5 ? 'карты' : 'карт'}
+                          </span>
                         )}
                         {match.tournament && (
-                          <>
-                            <span className="text-[#262A30]">·</span>
-                            <span className="truncate">{match.tournament}</span>
-                          </>
+                          <span className="truncate">{match.tournament}</span>
                         )}
                       </div>
                     </div>
@@ -1336,7 +1355,7 @@ export function MatchesView({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="bg-[#111315] border border-[#262A30] rounded-[2px] p-3 space-y-2">
                           <div className="text-[10px] font-mono uppercase tracking-[0.08em] font-semibold text-sky-400">
-                            Баны · Синяя сторона
+                            Баны Синяя сторона
                           </div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {[0, 1, 2, 3, 4].map((idx) => {
@@ -1368,7 +1387,7 @@ export function MatchesView({
 
                         <div className="bg-[#111315] border border-[#262A30] rounded-[2px] p-3 space-y-2">
                           <div className="text-[10px] font-mono uppercase tracking-[0.08em] font-semibold text-rose-400">
-                            Баны · Красная сторона
+                            Баны Красная сторона
                           </div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {[0, 1, 2, 3, 4].map((idx) => {
@@ -1404,12 +1423,12 @@ export function MatchesView({
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.06em] font-semibold">
                         <span className={matchOurSide === 'blue' ? 'text-sky-300' : 'text-rose-300'}>
-                          Iron Mantis · {matchOurSide === 'blue' ? 'Синяя сторона' : 'Красная сторона'}
+                          Iron Mantis {matchOurSide === 'blue' ? 'Синяя сторона' : 'Красная сторона'}
                         </span>
                         {showMapTabs && (
                           <span className={shownMap.result === 'win' ? 'text-[#C6F02B]' : 'text-rose-400'}>
                             {shownMap.result === 'win' ? 'Победа' : 'Поражение'}
-                            {shownMap.duration ? ` · ${shownMap.duration}` : ''}
+                            {shownMap.duration ? ` ${shownMap.duration}` : ''}
                           </span>
                         )}
                       </div>
@@ -1472,7 +1491,7 @@ export function MatchesView({
                                             <RoleIcon role={roleVal} className="w-3 h-3 text-[#C6F02B]" />
                                             <span>
                                               {ROLE_SHORT[roleVal]}
-                                              {champ ? ` · ${champ.name}` : ''}
+                                              {champ ? ` ${champ.name}` : ''}
                                             </span>
                                           </div>
                                         </div>
@@ -1537,15 +1556,16 @@ export function MatchesView({
                       <div className="space-y-1.5 pt-2 border-t border-[#1E2227]">
                         <div className="text-[11px] font-mono uppercase tracking-[0.06em] font-semibold">
                           <span className={matchEnemySide === 'blue' ? 'text-sky-300' : 'text-rose-300'}>
-                            {match.opponent} ·{' '}
+                            {match.opponent}{' '}
                             {matchEnemySide === 'blue' ? 'Синяя сторона' : 'Красная сторона'}
                           </span>
                         </div>
                         <div className="overflow-x-auto -mx-1 px-1">
-                          <table className="w-full text-left border-collapse min-w-[660px]">
+                          <table className="w-full text-left border-collapse min-w-[700px]">
                             <thead>
                               <tr className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#5F6670] border-b border-[#262A30]">
                                 <th className="py-2 pr-3 font-medium">Игрок</th>
+                                <th className="py-2 px-2 font-medium text-center">Оценка</th>
                                 <th className="py-2 px-2 font-medium text-right">K / D / A</th>
                                 <th className="py-2 px-2 font-medium text-right">KDA</th>
                                 <th className="py-2 px-2 font-medium text-right">Золото</th>
@@ -1558,6 +1578,8 @@ export function MatchesView({
                               {(shownMap.enemyStats || []).map((en) => {
                                 const champ = en.championId ? getChampion(en.championId) : undefined;
                                 const kdaVal = (en.kills + en.assists) / Math.max(1, en.deaths);
+                                const eMedal = en.medal || 'none';
+                                const eGrade = en.grade || 'none';
                                 return (
                                   <tr key={en.role} className="hover:bg-[#1A1D21]/60">
                                     <td className="py-2.5 pr-3">
@@ -1577,11 +1599,38 @@ export function MatchesView({
                                             <RoleIcon role={en.role} className="w-3 h-3 text-[#5F6670]" />
                                             <span>
                                               {ROLE_SHORT[en.role]}
-                                              {champ ? ` · ${champ.name}` : ''}
+                                              {champ ? ` ${champ.name}` : ''}
                                             </span>
                                           </div>
                                         </div>
                                       </div>
+                                    </td>
+                                    <td className="py-2.5 px-2 text-center font-mono whitespace-nowrap">
+                                      {eMedal !== 'none' && (
+                                        <span
+                                          className={`inline-block mr-1 px-1.5 py-0.5 rounded-[2px] text-[10px] font-bold ${
+                                            eMedal === 'MVP'
+                                              ? 'bg-amber-500/20 text-amber-300'
+                                              : 'bg-sky-500/20 text-sky-300'
+                                          }`}
+                                        >
+                                          {eMedal}
+                                        </span>
+                                      )}
+                                      {eGrade !== 'none' && (
+                                        <span
+                                          className={`inline-block px-1.5 py-0.5 rounded-[2px] text-[10px] font-bold ${
+                                            eGrade === 'S'
+                                              ? 'bg-orange-500/20 text-orange-300'
+                                              : 'bg-yellow-500/20 text-yellow-200'
+                                          }`}
+                                        >
+                                          {eGrade}
+                                        </span>
+                                      )}
+                                      {eMedal === 'none' && eGrade === 'none' && (
+                                        <span className="text-[#5F6670]">—</span>
+                                      )}
                                     </td>
                                     <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[#ECEFF2]">
                                       {en.kills}/{en.deaths}/{en.assists}
@@ -1618,17 +1667,18 @@ export function MatchesView({
       )}
 
       {/* Admin Add/Edit Match Template Modal */}
-      {isAdmin && modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/80"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) handleCloseKeepDraft();
-          }}
-        >
-          <form
-            onSubmit={(e) => void handleSubmit(e)}
-            className="w-full max-w-5xl bg-[#15181C] border border-[#262A30] rounded-t-[2px] sm:rounded-[2px] flex flex-col max-h-[94vh] overflow-hidden"
+      {isAdmin && modalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/80"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) handleCloseKeepDraft();
+            }}
           >
+            <form
+              onSubmit={(e) => void handleSubmit(e)}
+              className="w-full max-w-5xl bg-[#15181C] border border-[#262A30] rounded-[2px] flex flex-col max-h-[94dvh] sm:max-h-[94vh] overflow-hidden"
+            >
             {/* Modal Header */}
             <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-[#262A30] bg-[#131619] shrink-0">
               <div className="min-w-0">
@@ -1899,7 +1949,7 @@ export function MatchesView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
                   <div className="flex flex-col gap-1 text-[10px] font-mono uppercase tracking-[0.06em] text-[#8E95A0]">
                     <span>
-                      {isMultiMap ? `Карта ${activeMapIdx + 1} · ` : ''}Наша сторона{' '}
+                      {isMultiMap ? `Карта ${activeMapIdx + 1} ` : ''}Наша сторона{' '}
                       <span className="text-[9px] text-[#5F6670]">
                         (враг: {enemySide === 'blue' ? 'Синяя' : 'Красная'})
                       </span>
@@ -2033,35 +2083,60 @@ export function MatchesView({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="bg-[#111315] border border-[#262A30] rounded-[2px] p-3 space-y-2">
                     <div className="text-[10px] font-mono font-semibold uppercase tracking-[0.08em] text-sky-400">
-                      Баны · Синяя сторона (порядок 1–5)
+                      Баны Синяя сторона (порядок 1–5)
                     </div>
                     <div className="space-y-1.5">
                       {[0, 1, 2, 3, 4].map((idx) => {
-                        const champ = activeMap.blueBans[idx]
-                          ? getChampion(activeMap.blueBans[idx])
-                          : undefined;
+                        const champId = activeMap.blueBans[idx];
+                        const champ = champId ? getChampion(champId) : undefined;
                         return (
                           <div key={`bb-${idx}`} className="flex items-center gap-2">
-                            <span className="w-5 text-[11px] font-mono text-sky-400/80 text-center">
+                            <span className="w-5 text-[11px] font-mono text-sky-400/80 text-center shrink-0">
                               {idx + 1}
                             </span>
-                            {champ ? (
-                              <ChampionBadge champion={champ} size="xs" />
-                            ) : (
-                              <div className="w-7 h-7 rounded-[2px] bg-[#15181C] border border-[#262A30] shrink-0" />
-                            )}
-                            <select
-                              value={activeMap.blueBans[idx]}
-                              onChange={(e) => updateBan('blue', idx, e.target.value)}
-                              className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-[#15181C] border border-[#262A30] rounded-[2px] text-[#ECEFF2] focus:outline-none focus:border-sky-500"
-                            >
-                              <option value="">Без бана</option>
-                              {SORTED_CHAMPIONS.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="flex-1 min-w-0 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setChampPicker({
+                                    kind: 'blueBan',
+                                    index: idx,
+                                    title: `Синий бан ${idx + 1}`,
+                                    selectedId: champId,
+                                    clearLabel: 'Без бана',
+                                    accent: 'sky',
+                                    initialRole: 'all',
+                                  })
+                                }
+                                className={`flex-1 min-w-0 h-9 px-2 inline-flex items-center justify-between gap-2 bg-[#15181C] border rounded-[2px] text-left transition-colors ${
+                                  champ
+                                    ? 'border-[#2E333B] hover:border-sky-400/70 text-[#ECEFF2]'
+                                    : 'border-[#262A30] hover:border-sky-400/60 text-[#5F6670]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0 flex-1">
+                                  {champ ? (
+                                    <ChampionBadge champion={champ} size="xs" className="w-6 h-6" />
+                                  ) : (
+                                    <span className="w-6 h-6 rounded-[2px] bg-[#111315] border border-dashed border-[#323740] shrink-0" />
+                                  )}
+                                  <span className="text-xs font-medium truncate">
+                                    {champ ? champ.name : 'Выбрать бан...'}
+                                  </span>
+                                </span>
+                                <ChevronDown className="w-3.5 h-3.5 text-[#5F6670] shrink-0" />
+                              </button>
+                              {champ && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateBan('blue', idx, '')}
+                                  aria-label={`Убрать синий бан ${idx + 1}`}
+                                  className="w-8 h-9 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#15181C] text-[#6F7782] hover:text-rose-400 hover:border-rose-500/40 shrink-0 transition-colors"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
@@ -2070,35 +2145,60 @@ export function MatchesView({
 
                   <div className="bg-[#111315] border border-[#262A30] rounded-[2px] p-3 space-y-2">
                     <div className="text-[10px] font-mono font-semibold uppercase tracking-[0.08em] text-rose-400">
-                      Баны · Красная сторона (порядок 1–5)
+                      Баны Красная сторона (порядок 1–5)
                     </div>
                     <div className="space-y-1.5">
                       {[0, 1, 2, 3, 4].map((idx) => {
-                        const champ = activeMap.redBans[idx]
-                          ? getChampion(activeMap.redBans[idx])
-                          : undefined;
+                        const champId = activeMap.redBans[idx];
+                        const champ = champId ? getChampion(champId) : undefined;
                         return (
                           <div key={`rb-${idx}`} className="flex items-center gap-2">
-                            <span className="w-5 text-[11px] font-mono text-rose-400/80 text-center">
+                            <span className="w-5 text-[11px] font-mono text-rose-400/80 text-center shrink-0">
                               {idx + 1}
                             </span>
-                            {champ ? (
-                              <ChampionBadge champion={champ} size="xs" />
-                            ) : (
-                              <div className="w-7 h-7 rounded-[2px] bg-[#15181C] border border-[#262A30] shrink-0" />
-                            )}
-                            <select
-                              value={activeMap.redBans[idx]}
-                              onChange={(e) => updateBan('red', idx, e.target.value)}
-                              className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-[#15181C] border border-[#262A30] rounded-[2px] text-[#ECEFF2] focus:outline-none focus:border-rose-500"
-                            >
-                              <option value="">Без бана</option>
-                              {SORTED_CHAMPIONS.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="flex-1 min-w-0 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setChampPicker({
+                                    kind: 'redBan',
+                                    index: idx,
+                                    title: `Красный бан ${idx + 1}`,
+                                    selectedId: champId,
+                                    clearLabel: 'Без бана',
+                                    accent: 'rose',
+                                    initialRole: 'all',
+                                  })
+                                }
+                                className={`flex-1 min-w-0 h-9 px-2 inline-flex items-center justify-between gap-2 bg-[#15181C] border rounded-[2px] text-left transition-colors ${
+                                  champ
+                                    ? 'border-[#2E333B] hover:border-rose-400/70 text-[#ECEFF2]'
+                                    : 'border-[#262A30] hover:border-rose-400/60 text-[#5F6670]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0 flex-1">
+                                  {champ ? (
+                                    <ChampionBadge champion={champ} size="xs" className="w-6 h-6" />
+                                  ) : (
+                                    <span className="w-6 h-6 rounded-[2px] bg-[#111315] border border-dashed border-[#323740] shrink-0" />
+                                  )}
+                                  <span className="text-xs font-medium truncate">
+                                    {champ ? champ.name : 'Выбрать бан...'}
+                                  </span>
+                                </span>
+                                <ChevronDown className="w-3.5 h-3.5 text-[#5F6670] shrink-0" />
+                              </button>
+                              {champ && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateBan('red', idx, '')}
+                                  aria-label={`Убрать красный бан ${idx + 1}`}
+                                  className="w-8 h-9 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#15181C] text-[#6F7782] hover:text-rose-400 hover:border-rose-500/40 shrink-0 transition-colors"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
@@ -2110,7 +2210,7 @@ export function MatchesView({
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-[10px] font-mono uppercase tracking-[0.08em] font-semibold text-[#C6F02B]">
-                      Наши игроки ·{' '}
+                      Наши игроки{' '}
                       {activeMap.ourSide === 'blue' ? 'Синяя сторона' : 'Красная сторона'}
                     </div>
                     <span className="text-[10px] text-[#8E95A0]">
@@ -2126,54 +2226,106 @@ export function MatchesView({
                           <span>{ROLE_SHORT[row.role]}</span>
                         </div>
 
-                        <select
+                        <TacticalSelect
+                          ariaLabel={`Игрок на линии ${ROLE_SHORT[row.role]}`}
+                          className="min-w-[155px] flex-1 sm:flex-initial"
+                          menuMinWidth={200}
+                          buttonClassName="h-8 font-medium"
                           value={row.playerId}
-                          onChange={(e) => updateOurRow(idx, { playerId: e.target.value })}
-                          className="px-2.5 py-1.5 text-xs font-medium bg-[#15181C] border border-[#262A30] rounded-[2px] text-[#ECEFF2] focus:outline-none focus:border-[#C6F02B]"
-                        >
-                          {players.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.nickname} ({p.role === 'sub' ? 'SUB' : ROLE_SHORT[p.role]})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(val) => updateOurRow(idx, { playerId: val })}
+                          options={players.map(
+                            (p): TacticalSelectOption => ({
+                              value: p.id,
+                              label: p.nickname,
+                              meta: p.role === 'sub' ? 'SUB' : ROLE_SHORT[p.role],
+                              icon: <RoleIcon role={p.role} className="w-3.5 h-3.5" />,
+                            })
+                          )}
+                        />
 
-                        <select
-                          value={row.championId}
-                          onChange={(e) => updateOurRow(idx, { championId: e.target.value })}
-                          className="px-2.5 py-1.5 text-xs bg-[#15181C] border border-[#262A30] rounded-[2px] text-[#ECEFF2] focus:outline-none focus:border-[#C6F02B]"
-                        >
-                          <option value="">Чемпион…</option>
-                          {SORTED_CHAMPIONS.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
+                        {(() => {
+                          const champ = row.championId ? getChampion(row.championId) : undefined;
+                          const playerNick = playerMap[row.playerId]?.nickname || '';
+                          return (
+                            <div className="flex items-center gap-1 min-w-[158px] flex-1 sm:flex-initial">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setChampPicker({
+                                    kind: 'our',
+                                    index: idx,
+                                    title: `${ROLE_SHORT[row.role]}${playerNick ? ` ${playerNick}` : ''}`,
+                                    selectedId: row.championId,
+                                    clearLabel: 'Без чемпиона',
+                                    accent: 'lime',
+                                    initialRole: row.role,
+                                  })
+                                }
+                                className={`flex-1 min-w-0 h-8 px-2 inline-flex items-center justify-between gap-2 bg-[#15181C] border rounded-[2px] text-left transition-colors ${
+                                  champ
+                                    ? 'border-[#2E333B] hover:border-[#C6F02B]/70 text-[#ECEFF2]'
+                                    : 'border-[#262A30] hover:border-[#C6F02B]/60 text-[#5F6670]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                                  {champ ? (
+                                    <ChampionBadge champion={champ} size="xs" className="w-5 h-5" />
+                                  ) : (
+                                    <span className="w-5 h-5 rounded-[2px] bg-[#111315] border border-dashed border-[#323740] shrink-0" />
+                                  )}
+                                  <span className="text-xs font-medium truncate">
+                                    {champ ? champ.name : 'Чемпион...'}
+                                  </span>
+                                </span>
+                                <ChevronDown className="w-3.5 h-3.5 text-[#5F6670] shrink-0" />
+                              </button>
+                              {champ && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateOurRow(idx, { championId: '' })}
+                                  aria-label={`Убрать чемпиона на ${ROLE_SHORT[row.role]}`}
+                                  className="w-7 h-8 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#15181C] text-[#6F7782] hover:text-rose-400 hover:border-rose-500/40 shrink-0 transition-colors"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
 
-                        <select
+                        <TacticalSelect
+                          ariaLabel="Медаль"
+                          accent="amber"
+                          className="w-[104px] shrink-0"
+                          menuMinWidth={112}
+                          buttonClassName="h-8 text-[11px]"
                           value={row.medal}
-                          onChange={(e) =>
-                            updateOurRow(idx, { medal: e.target.value as MatchMedal })
+                          onChange={(val) =>
+                            updateOurRow(idx, { medal: val as MatchMedal })
                           }
-                          className="px-2 py-1.5 text-[11px] bg-[#15181C] border border-[#262A30] rounded-[2px] text-amber-200 focus:outline-none"
-                        >
-                          <option value="none">Медаль</option>
-                          <option value="MVP">MVP</option>
-                          <option value="SVP">SVP</option>
-                        </select>
+                          options={[
+                            { value: 'none', label: 'Нет' },
+                            { value: 'MVP', label: 'MVP' },
+                            { value: 'SVP', label: 'SVP' },
+                          ]}
+                        />
 
-                        <select
+                        <TacticalSelect
+                          ariaLabel="Оценка"
+                          accent="orange"
+                          className="w-[96px] shrink-0"
+                          menuMinWidth={104}
+                          buttonClassName="h-8 text-[11px]"
                           value={row.grade}
-                          onChange={(e) =>
-                            updateOurRow(idx, { grade: e.target.value as MatchGrade })
+                          onChange={(val) =>
+                            updateOurRow(idx, { grade: val as MatchGrade })
                           }
-                          className="px-2 py-1.5 text-[11px] bg-[#15181C] border border-[#262A30] rounded-[2px] text-orange-200 focus:outline-none"
-                        >
-                          <option value="none">Оценка</option>
-                          <option value="S">S</option>
-                          <option value="A">A</option>
-                        </select>
+                          options={[
+                            { value: 'none', label: 'Нет' },
+                            { value: 'S', label: 'S' },
+                            { value: 'A', label: 'A' },
+                          ]}
+                        />
                       </div>
 
                       <div className="grid grid-cols-3 sm:grid-cols-7 gap-1.5">
@@ -2220,7 +2372,7 @@ export function MatchesView({
                 {/* Section 5: Enemy Players (5 matching roles) */}
                 <div className="space-y-2.5">
                   <div className="text-[10px] font-mono uppercase tracking-[0.08em] font-semibold text-rose-400">
-                    Вражеские игроки ·{' '}
+                    Вражеские игроки{' '}
                     {enemySide === 'blue' ? 'Синяя сторона' : 'Красная сторона'}
                   </div>
 
@@ -2240,18 +2392,89 @@ export function MatchesView({
                           className="px-2.5 py-1.5 text-xs bg-[#15181C] border border-[#262A30] rounded-[2px] text-[#ECEFF2] placeholder:text-[#5F6670] focus:outline-none focus:border-rose-500"
                         />
 
-                        <select
-                          value={row.championId}
-                          onChange={(e) => updateEnemyRow(idx, { championId: e.target.value })}
-                          className="px-2.5 py-1.5 text-xs bg-[#15181C] border border-[#262A30] rounded-[2px] text-[#ECEFF2] focus:outline-none focus:border-rose-500"
-                        >
-                          <option value="">Чемпион…</option>
-                          {SORTED_CHAMPIONS.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
+                        {(() => {
+                          const champ = row.championId ? getChampion(row.championId) : undefined;
+                          const nick = row.nickname.trim();
+                          return (
+                            <div className="flex items-center gap-1 min-w-[158px] flex-1 sm:flex-initial">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setChampPicker({
+                                    kind: 'enemy',
+                                    index: idx,
+                                    title: `Соперник ${ROLE_SHORT[row.role]}${nick ? ` ${nick}` : ''}`,
+                                    selectedId: row.championId,
+                                    clearLabel: 'Без чемпиона',
+                                    accent: 'rose',
+                                    initialRole: row.role,
+                                  })
+                                }
+                                className={`flex-1 min-w-0 h-8 px-2 inline-flex items-center justify-between gap-2 bg-[#15181C] border rounded-[2px] text-left transition-colors ${
+                                  champ
+                                    ? 'border-[#2E333B] hover:border-rose-400/70 text-[#ECEFF2]'
+                                    : 'border-[#262A30] hover:border-rose-400/60 text-[#5F6670]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                                  {champ ? (
+                                    <ChampionBadge champion={champ} size="xs" className="w-5 h-5" />
+                                  ) : (
+                                    <span className="w-5 h-5 rounded-[2px] bg-[#111315] border border-dashed border-[#323740] shrink-0" />
+                                  )}
+                                  <span className="text-xs font-medium truncate">
+                                    {champ ? champ.name : 'Чемпион...'}
+                                  </span>
+                                </span>
+                                <ChevronDown className="w-3.5 h-3.5 text-[#5F6670] shrink-0" />
+                              </button>
+                              {champ && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateEnemyRow(idx, { championId: '' })}
+                                  aria-label={`Убрать чемпиона соперника на ${ROLE_SHORT[row.role]}`}
+                                  className="w-7 h-8 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#15181C] text-[#6F7782] hover:text-rose-400 hover:border-rose-500/40 shrink-0 transition-colors"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        <TacticalSelect
+                          ariaLabel="Медаль соперника"
+                          accent="amber"
+                          className="w-[104px] shrink-0"
+                          menuMinWidth={112}
+                          buttonClassName="h-8 text-[11px]"
+                          value={row.medal}
+                          onChange={(val) =>
+                            updateEnemyRow(idx, { medal: val as MatchMedal })
+                          }
+                          options={[
+                            { value: 'none', label: 'Нет' },
+                            { value: 'MVP', label: 'MVP' },
+                            { value: 'SVP', label: 'SVP' },
+                          ]}
+                        />
+
+                        <TacticalSelect
+                          ariaLabel="Оценка соперника"
+                          accent="orange"
+                          className="w-[96px] shrink-0"
+                          menuMinWidth={104}
+                          buttonClassName="h-8 text-[11px]"
+                          value={row.grade}
+                          onChange={(val) =>
+                            updateEnemyRow(idx, { grade: val as MatchGrade })
+                          }
+                          options={[
+                            { value: 'none', label: 'Нет' },
+                            { value: 'S', label: 'S' },
+                            { value: 'A', label: 'A' },
+                          ]}
+                        />
                       </div>
 
                       <div className="grid grid-cols-3 sm:grid-cols-7 gap-1.5">
@@ -2365,7 +2588,42 @@ export function MatchesView({
               </div>
             </div>
           </form>
-        </div>
+        </div>,
+          document.body
+        )}
+
+      {champPicker && (
+        <ChampionPickerModal
+          open
+          title={champPicker.title}
+          selectedId={champPicker.selectedId}
+          clearLabel={champPicker.clearLabel}
+          accent={champPicker.accent}
+          initialRole={champPicker.initialRole}
+          usedTags={(() => {
+            const tags: Record<string, UsedChampionTag> = {};
+            activeMap.blueBans.forEach((id) => {
+              if (id) tags[id] = { label: 'БАН', tone: 'sky' };
+            });
+            activeMap.redBans.forEach((id) => {
+              if (id) tags[id] = { label: 'БАН', tone: 'rose' };
+            });
+            activeMap.ourRows.forEach((r) => {
+              if (r.championId) tags[r.championId] = { label: ROLE_SHORT[r.role], tone: 'lime' };
+            });
+            activeMap.enemyRows.forEach((r) => {
+              if (r.championId) tags[r.championId] = { label: 'ВРАГ', tone: 'rose' };
+            });
+            return tags;
+          })()}
+          onSelect={(val) => {
+            if (champPicker.kind === 'blueBan') updateBan('blue', champPicker.index, val);
+            else if (champPicker.kind === 'redBan') updateBan('red', champPicker.index, val);
+            else if (champPicker.kind === 'our') updateOurRow(champPicker.index, { championId: val });
+            else updateEnemyRow(champPicker.index, { championId: val });
+          }}
+          onClose={() => setChampPicker(null)}
+        />
       )}
     </div>
   );

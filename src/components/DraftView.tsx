@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Ban,
   BookmarkPlus,
+  Check,
   FolderOpen,
   Map,
   RotateCcw,
@@ -23,6 +24,7 @@ import type {
 } from '../types';
 import { LANE_ORDER, ROLE_SHORT, TIER_META, TIER_ORDER } from '../types';
 import { ChampionBadge } from './ChampionBadge';
+import { PlayerAvatar } from './PlayerAvatar';
 import { CaptainBadge, RoleIcon } from './RoleIcon';
 
 export interface ActiveDraftState {
@@ -85,10 +87,36 @@ export function DraftView({
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | LaneRole>('all');
   const [saveNotice, setSaveNotice] = useState(false);
+  const [swapLaneIndex, setSwapLaneIndex] = useState<number | null>(null);
 
   const playerMap = useMemo(
     () => Object.fromEntries(players.map((p) => [p.id, p])),
     [players]
+  );
+
+  const fallbackLineupIds = useMemo(() => {
+    const main = players.filter((p) => !p.isSub);
+    return LANE_ORDER.map((_, idx) => {
+      const def = DEFAULT_LINEUP_IDS[idx];
+      if (def && playerMap[def]) return def;
+      return main[idx]?.id || players[idx]?.id || '';
+    });
+  }, [players, playerMap]);
+
+  const getLineupPlayerId = (laneIdx: number) => {
+    const current = activeDraft.ourLineup[laneIdx];
+    if (current && playerMap[current]) return current;
+    return fallbackLineupIds[laneIdx] || '';
+  };
+
+  const resolvedLineupIds = useMemo(
+    () =>
+      LANE_ORDER.map((_, idx) => {
+        const current = activeDraft.ourLineup[idx];
+        if (current && playerMap[current]) return current;
+        return fallbackLineupIds[idx] || '';
+      }),
+    [activeDraft.ourLineup, fallbackLineupIds, playerMap]
   );
 
   const usedIds = useMemo(() => {
@@ -109,9 +137,9 @@ export function DraftView({
     if (selectedSlot.kind !== 'pick' || selectedSlot.side !== activeDraft.ourSide) {
       return undefined;
     }
-    const pid = activeDraft.ourLineup[selectedSlot.index] || DEFAULT_LINEUP_IDS[selectedSlot.index];
-    return playerMap[pid];
-  }, [isTeamMember, selectedSlot, activeDraft.ourSide, activeDraft.ourLineup, playerMap]);
+    const pid = getLineupPlayerId(selectedSlot.index);
+    return pid ? playerMap[pid] : undefined;
+  }, [isTeamMember, selectedSlot, activeDraft.ourSide, resolvedLineupIds, playerMap]);
 
   const focusedPlayerChampStats = useMemo(() => {
     if (!focusedPlayer || matches.length === 0) return {};
@@ -194,13 +222,20 @@ export function DraftView({
     onChangeActiveDraft(next);
   };
 
-  const togglePlayerSub = (laneIndex: number) => {
-    const defaultId = DEFAULT_LINEUP_IDS[laneIndex];
-    const subPlayer = players.find((p) => p.isSub);
-    if (!subPlayer) return;
-    const nextLineup = [...activeDraft.ourLineup];
-    nextLineup[laneIndex] = nextLineup[laneIndex] === subPlayer.id ? defaultId : subPlayer.id;
+  const assignPlayerToLane = (laneIndex: number, playerId: string) => {
+    const nextLineup = [...resolvedLineupIds];
+    const currentAtLane = nextLineup[laneIndex];
+    if (currentAtLane === playerId) {
+      setSwapLaneIndex(null);
+      return;
+    }
+    const existingLane = nextLineup.findIndex((id, i) => i !== laneIndex && id === playerId);
+    if (existingLane !== -1) {
+      nextLineup[existingLane] = currentAtLane || '';
+    }
+    nextLineup[laneIndex] = playerId;
     onChangeActiveDraft({ ...activeDraft, ourLineup: nextLineup });
+    setSwapLaneIndex(null);
   };
 
   const handleSave = () => {
@@ -334,17 +369,14 @@ export function DraftView({
               const cid = picks[idx];
               const champ = getChampion(cid);
               const active = isSelected(side, 'pick', idx);
-              const pid =
-                isTeamMember && isOurs
-                  ? activeDraft.ourLineup[idx] || DEFAULT_LINEUP_IDS[idx]
-                  : undefined;
+              const pid = isTeamMember && isOurs ? getLineupPlayerId(idx) : undefined;
               const player = pid ? playerMap[pid] : undefined;
               const tier = player && cid ? getPlayerTierForChampion(player, cid) : null;
 
               return (
                 <div
                   key={lane}
-                  className={`flex items-center gap-2 px-2 py-2 border-l-2 transition-colors ${
+                  className={`flex items-center gap-2 px-2.5 py-2 border-l-2 transition-colors ${
                     active
                       ? side === 'blue'
                         ? 'bg-sky-500/10 border-l-sky-400'
@@ -354,11 +386,8 @@ export function DraftView({
                 >
                   <button
                     onClick={() => selectSlot({ side, kind: 'pick', index: idx })}
-                    className="flex-1 flex items-center gap-2 min-w-0 text-left"
+                    className="flex-1 flex items-center gap-2.5 min-w-0 text-left"
                   >
-                    <span className="font-mono text-[10px] text-[#5F6670] tabular-nums w-4 shrink-0">
-                      0{idx + 1}
-                    </span>
                     {champ ? (
                       <ChampionBadge champion={champ} size="sm" tier={tier || undefined} />
                     ) : (
@@ -384,15 +413,16 @@ export function DraftView({
                   </button>
 
                   <div className="flex items-center gap-1 shrink-0">
-                    {isTeamMember && isOurs && players.some((p) => p.isSub) && (
+                    {isTeamMember && isOurs && players.length > 1 && (
                       <button
-                        onClick={() => togglePlayerSub(idx)}
-                        aria-label="Замена"
-                        title="Замена"
-                        className={`w-7 h-7 inline-flex items-center justify-center rounded-[2px] border transition-colors ${
+                        type="button"
+                        onClick={() => setSwapLaneIndex(idx)}
+                        aria-label="Заменить игрока"
+                        title="Заменить игрока"
+                        className={`h-7 w-7 inline-flex items-center justify-center rounded-[2px] border transition-colors ${
                           player?.isSub
-                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                            : 'bg-[#15181C] border-[#262A30] text-[#8E95A0] hover:text-[#ECEFF2]'
+                            ? 'bg-amber-500/15 border-amber-500/50 text-amber-300 hover:bg-amber-500/25'
+                            : 'bg-[#15181C] border-[#262A30] text-[#8E95A0] hover:text-[#C6F02B] hover:border-[#C6F02B]/50'
                         }`}
                       >
                         <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -428,7 +458,7 @@ export function DraftView({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div className="flex items-center border border-[#262A30] bg-[#111315] rounded-[2px] overflow-hidden divide-x divide-[#262A30]">
+          <div className="h-8 flex items-center border border-[#262A30] bg-[#111315] rounded-[2px] overflow-hidden divide-x divide-[#262A30]">
             {(['blue', 'red'] as TeamSide[]).map((side) => (
               <button
                 key={side}
@@ -436,7 +466,7 @@ export function DraftView({
                   onChangeActiveDraft({ ...activeDraft, ourSide: side });
                   setSelectedSlot({ side, kind: 'pick', index: 0 });
                 }}
-                className={`px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-[0.06em] transition-colors ${
+                className={`h-full px-3 text-[11px] font-mono font-bold uppercase tracking-[0.06em] transition-colors inline-flex items-center justify-center ${
                   activeDraft.ourSide === side
                     ? side === 'blue'
                       ? 'bg-sky-600 text-white'
@@ -453,18 +483,18 @@ export function DraftView({
             onClick={handleReset}
             aria-label="Сбросить"
             title="Сбросить"
-            className="w-8 h-8 inline-flex items-center justify-center text-[#8E95A0] hover:text-[#ECEFF2] border border-[#262A30] bg-[#15181C] hover:border-[#3A404A] rounded-[2px] transition-colors"
+            className="w-8 h-8 inline-flex items-center justify-center text-[#8E95A0] hover:text-[#ECEFF2] border border-[#262A30] bg-[#15181C] hover:border-[#3A404A] rounded-[2px] transition-colors shrink-0"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <RotateCcw className="w-4 h-4" />
           </button>
 
           <button
             onClick={() => onOpenInSandbox(activeDraft)}
-            aria-label="В карту"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-[0.08em] text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] whitespace-nowrap transition-colors"
+            aria-label="Открыть в карте"
+            title="Открыть в карте"
+            className="w-8 h-8 inline-flex items-center justify-center text-[#111315] bg-[#C6F02B] hover:bg-[#D4F750] rounded-[2px] transition-colors shrink-0"
           >
-            <Map className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Карта</span>
+            <Map className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -517,16 +547,24 @@ export function DraftView({
               )}
               <span className="font-bold text-[#ECEFF2] tracking-[0.06em]">
                 {selectedSlot.kind === 'ban'
-                  ? `BAN 0${selectedSlot.index + 1}`
+                  ? `BAN ${selectedSlot.index + 1}`
                   : ROLE_SHORT[LANE_ORDER[selectedSlot.index]]}
               </span>
             </div>
             {focusedPlayer && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#C6F02B] font-semibold">
-                <RoleIcon role={focusedPlayer.role} className="w-3.5 h-3.5" />
-                {focusedPlayer.nickname}
+              <button
+                type="button"
+                onClick={() => setSwapLaneIndex(selectedSlot.index)}
+                title="Заменить игрока на этой линии"
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-[2px] border border-[#262A30] bg-[#111315] hover:border-[#C6F02B]/50 text-[11px] font-mono font-semibold transition-colors"
+              >
+                <RoleIcon role={focusedPlayer.role} className="w-3.5 h-3.5 text-[#C6F02B]" />
+                <span className={focusedPlayer.isSub ? 'text-amber-300' : 'text-[#C6F02B]'}>
+                  {focusedPlayer.nickname}
+                </span>
                 {focusedPlayer.isCaptain && <CaptainBadge className="text-[8px] px-1 py-[1px]" />}
-              </span>
+                {players.length > 1 && <ArrowLeftRight className="w-3 h-3 text-[#8E95A0]" />}
+              </button>
             )}
           </div>
 
@@ -551,7 +589,7 @@ export function DraftView({
                       onClick={() => assignChampion(id)}
                       title={
                         stat
-                          ? `${champ.name}: ${stat.wins}W/${stat.losses}L (${stat.winRate}%) · KDA ${stat.kda.toFixed(2)} (${stat.avgKills}/${stat.avgDeaths}/${stat.avgAssists})`
+                          ? `${champ.name}: ${stat.wins}W/${stat.losses}L (${stat.winRate}%) KDA ${stat.kda.toFixed(2)} (${stat.avgKills}/${stat.avgDeaths}/${stat.avgAssists})`
                           : champ.name
                       }
                       className={`flex flex-col items-center gap-0.5 p-1.5 border rounded-[2px] shrink-0 w-[78px] transition-colors ${
@@ -629,7 +667,7 @@ export function DraftView({
                       onClick={() => assignChampion(champ.id)}
                       title={
                         stat
-                          ? `${champ.name}: ${stat.wins}W/${stat.losses}L (${stat.winRate}%) · KDA ${stat.kda.toFixed(2)}`
+                          ? `${champ.name}: ${stat.wins}W/${stat.losses}L (${stat.winRate}%) KDA ${stat.kda.toFixed(2)}`
                           : champ.name
                       }
                       className={`min-w-0 flex flex-col items-center gap-0.5 p-1.5 border rounded-[2px] transition-colors ${
@@ -652,7 +690,7 @@ export function DraftView({
                                 : 'text-rose-400'
                           }`}
                         >
-                          {stat.winRate}% · {stat.kda.toFixed(1)}
+                          {stat.winRate}% {stat.kda.toFixed(1)}
                         </span>
                       )}
                     </button>
@@ -713,16 +751,13 @@ export function DraftView({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {drafts.map((preset, idx) => (
+              {drafts.map((preset) => (
                 <div
                   key={preset.id}
                   className="bg-[#15181C] border border-[#262A30] rounded-[2px] p-3.5 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono text-[10px] text-[#5F6670] tabular-nums shrink-0">
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
                       <span
                         className={`w-2 h-2 rounded-[1px] shrink-0 ${
                           preset.ourSide === 'blue' ? 'bg-sky-400' : 'bg-rose-400'
@@ -818,6 +853,119 @@ export function DraftView({
           )}
         </section>
       )}
+      {/* Player Substitution Modal */}
+      {swapLaneIndex !== null && (() => {
+        const targetLane = LANE_ORDER[swapLaneIndex];
+        const currentPlayerId = getLineupPlayerId(swapLaneIndex);
+        const mainPlayers = players.filter((p) => !p.isSub);
+        const subPlayers = players.filter((p) => p.isSub);
+
+        const renderCandidate = (candidate: PlayerProfile) => {
+          const isCurrent = candidate.id === currentPlayerId;
+          const otherLaneIdx = resolvedLineupIds.findIndex(
+            (id, i) => i !== swapLaneIndex && id === candidate.id
+          );
+          const otherLane = otherLaneIdx !== -1 ? LANE_ORDER[otherLaneIdx] : null;
+          return (
+            <button
+              key={candidate.id}
+              type="button"
+              onClick={() => assignPlayerToLane(swapLaneIndex, candidate.id)}
+              className={`w-full flex items-center justify-between gap-3 px-3 py-2 border rounded-[2px] text-left transition-colors ${
+                isCurrent
+                  ? 'bg-[#C6F02B]/10 border-[#C6F02B]/60'
+                  : 'bg-[#111315] border-[#262A30] hover:border-[#3A404A] hover:bg-[#1A1D21]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <PlayerAvatar
+                  playerId={candidate.id}
+                  nickname={candidate.nickname}
+                  role={candidate.role}
+                  className="w-8 h-8 rounded-[2px]"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`text-sm font-medium truncate ${
+                        candidate.isSub ? 'text-amber-200' : 'text-[#ECEFF2]'
+                      }`}
+                    >
+                      {candidate.nickname}
+                    </span>
+                    {candidate.isCaptain && <CaptainBadge className="text-[8px] px-1 py-[1px]" />}
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#8E95A0]">
+                    <RoleIcon role={candidate.role} className="w-3 h-3" />
+                    <span>{candidate.role === 'sub' ? 'Запас' : ROLE_SHORT[candidate.role]}</span>
+                    {otherLane && (
+                      <span className="text-sky-300">
+                        на {ROLE_SHORT[otherLane]} (поменяются)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              {isCurrent ? (
+                <span className="w-6 h-6 rounded-[2px] bg-[#C6F02B] text-[#111315] inline-flex items-center justify-center shrink-0">
+                  <Check className="w-3.5 h-3.5" />
+                </span>
+              ) : (
+                <ArrowLeftRight className="w-3.5 h-3.5 text-[#5F6670] shrink-0" />
+              )}
+            </button>
+          );
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+            onClick={() => setSwapLaneIndex(null)}
+          >
+            <div
+              className="w-full max-w-sm bg-[#15181C] border border-[#262A30] rounded-[2px] shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#262A30] bg-[#131619]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <RoleIcon role={targetLane} className="w-4 h-4 text-[#C6F02B] shrink-0" />
+                  <h3 className="font-display text-sm font-bold uppercase tracking-[0.06em] text-[#ECEFF2] truncate">
+                    Игрок на {ROLE_SHORT[targetLane]}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSwapLaneIndex(null)}
+                  aria-label="Закрыть"
+                  className="w-7 h-7 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-[#ECEFF2] hover:bg-[#1A1D21]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3.5 space-y-3 max-h-[70vh] overflow-y-auto">
+                {mainPlayers.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
+                      Основа
+                    </div>
+                    <div className="space-y-1.5">{mainPlayers.map(renderCandidate)}</div>
+                  </div>
+                )}
+
+                {subPlayers.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-amber-300/80">
+                      Запас
+                    </div>
+                    <div className="space-y-1.5">{subPlayers.map(renderCandidate)}</div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

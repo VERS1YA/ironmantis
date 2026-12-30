@@ -264,7 +264,7 @@ export function TelegramAuthModal({
                   Сейчас привязан: <b className="text-[#ECEFF2]">{myTelegramLink.nickname}</b> (
                   {getRoleLabel(myTelegramLink.role)})
                   {myTelegramLink.tgName && myTelegramLink.tgName !== myTelegramLink.nickname
-                    ? ` · TG: ${myTelegramLink.tgName}`
+                    ? ` TG: ${myTelegramLink.tgName}`
                     : ''}
                 </span>
               </div>
@@ -403,7 +403,7 @@ export function TelegramAuthModal({
                   [{getRoleLabel(activeProfile.role)}] {activeProfile.nickname}
                 </b>
                 {activeProfile.tgName && activeProfile.tgName !== activeProfile.nickname
-                  ? ` · TG: ${activeProfile.tgName}`
+                  ? ` TG: ${activeProfile.tgName}`
                   : ''}
               </span>
             </div>

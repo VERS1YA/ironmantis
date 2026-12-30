@@ -672,10 +672,20 @@ function sanitizeEnemyMatchStats(rawEnemyStats: unknown): EnemyMatchStat[] {
     seenEnemyRoles.add(roleVal);
     const champRaw = typeof s.championId === 'string' ? s.championId.trim().toLowerCase() : '';
     const championId = CHAMP_ID_RE.test(champRaw) ? champRaw : undefined;
+    const medal =
+      typeof s.medal === 'string' && VALID_MEDALS.has(s.medal as MatchMedal)
+        ? (s.medal as MatchMedal)
+        : 'none';
+    const grade =
+      typeof s.grade === 'string' && VALID_GRADES.has(s.grade as MatchGrade)
+        ? (s.grade as MatchGrade)
+        : 'none';
     enemyStatsOut.push({
       role: roleVal,
       nickname: cleanText(s.nickname, 40),
       ...(championId ? { championId } : {}),
+      medal,
+      grade,
       kills: clampNonNegInt(s.kills, 100),
       deaths: clampNonNegInt(s.deaths, 100),
       assists: clampNonNegInt(s.assists, 150),
@@ -1880,10 +1890,10 @@ function buildBaseLobbyHtml(body: Record<string, unknown>, action: string): stri
   const scheduledAt = cleanText(body.scheduledAt, 40);
 
   const headerMap: Record<string, string> = {
-    created: '🟢 <b>Iron Mantis · Новая игра</b>',
-    updated: '🟡 <b>Iron Mantis · Обновление игры</b>',
-    reminder: '🔔 <b>Iron Mantis · Напоминание об игре</b>',
-    cancelled: '🔴 <b>Iron Mantis · Игра отменена</b>',
+    created: '🟢 <b>Iron Mantis Новая игра</b>',
+    updated: '🟡 <b>Iron Mantis Обновление игры</b>',
+    reminder: '🔔 <b>Iron Mantis Напоминание об игре</b>',
+    cancelled: '🔴 <b>Iron Mantis Игра отменена</b>',
   };
 
   const lines: string[] = [headerMap[action] || headerMap.created];
@@ -3105,7 +3115,7 @@ async function handleTelegramUpdate(
 
       await telegramApiCall(token, 'answerCallbackQuery', {
         callback_query_id: cb.id,
-        text: `${savedLink.nickname} (${ROLE_LABELS[role]}) · 🟢 Буду`,
+        text: `${savedLink.nickname} (${ROLE_LABELS[role]}) 🟢 Буду`,
       });
       await updateTelegramLobbyMessage(token, teamChatId, lobby);
       return;
@@ -3149,7 +3159,7 @@ async function handleTelegramUpdate(
     schedulePersist();
 
     const tip = identity.isAuthorized
-      ? `${ROLE_LABELS[identity.role]} | ${identity.displayName} · ${RSVP_LABELS[response]}`
+      ? `${ROLE_LABELS[identity.role]} | ${identity.displayName} ${RSVP_LABELS[response]}`
       : `${RSVP_LABELS[response]}! Привяжите аккаунт через /start в боте`;
 
     await telegramApiCall(token, 'answerCallbackQuery', {
@@ -3885,14 +3895,14 @@ async function createServer() {
     const score = match.score || `${match.scoreOur ?? 0}:${match.scoreEnemy ?? 0}`;
     const lines: string[] = [
       `${isWin ? '🏆' : '⚔️'} <b>Iron Mantis vs ${escapeHtml(match.opponent || 'Соперник')}</b>`,
-      `Итог: <b>${isWin ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}</b> · <b>${escapeHtml(score)}</b> (${escapeHtml(formatRu)})`,
+      `Итог: <b>${isWin ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}</b> <b>${escapeHtml(score)}</b> (${escapeHtml(formatRu)})`,
     ];
     if (match.tournament?.trim()) {
       lines.push(`Турнир: ${escapeHtml(match.tournament.trim())}`);
     }
     const { dateStr, timeStr } = formatMskDateAndTime(match.playedAt);
     if (dateStr) {
-      lines.push(`Дата: ${escapeHtml(dateStr)}${timeStr ? ` · ${escapeHtml(timeStr)} МСК` : ''}`);
+      lines.push(`Дата: ${escapeHtml(dateStr)}${timeStr ? ` ${escapeHtml(timeStr)} МСК` : ''}`);
     }
 
     const maps = Array.isArray(match.maps) && match.maps.length > 0
@@ -4202,6 +4212,7 @@ async function createServer() {
         matches: syncStore.matches,
         teamDrafts: syncStore.teamDrafts,
         scheduleEvent: syncStore.scheduleEvent,
+        lobbies: syncStore.lobbies,
         playerLinks: syncStore.playerLinks,
         notifSubscribers: syncStore.notifSubscribers,
       },
@@ -4264,6 +4275,9 @@ async function createServer() {
       syncStore.matches = { ...incoming.matches };
       syncStore.teamDrafts = { ...incoming.teamDrafts };
       syncStore.scheduleEvent = incoming.scheduleEvent;
+      if (Object.keys(incoming.lobbies).length > 0) {
+        syncStore.lobbies = { ...incoming.lobbies };
+      }
       if (Object.keys(incoming.playerLinks).length > 0) {
         syncStore.playerLinks = { ...incoming.playerLinks };
       }
@@ -4321,6 +4335,12 @@ async function createServer() {
           syncStore.scheduleEvent = incoming.scheduleEvent;
         }
       }
+      for (const [k, lb] of Object.entries(incoming.lobbies)) {
+        const cur = syncStore.lobbies[k];
+        if (!cur || new Date(lb.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
+          syncStore.lobbies[k] = lb;
+        }
+      }
       for (const [k, l] of Object.entries(incoming.playerLinks)) {
         const cur = syncStore.playerLinks[k];
         if (!cur || new Date(l.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
@@ -4348,6 +4368,7 @@ async function createServer() {
         matches: Object.keys(syncStore.matches).length,
         drafts: Object.keys(syncStore.teamDrafts).length,
         schedule: Boolean(syncStore.scheduleEvent),
+        lobbies: Object.keys(syncStore.lobbies).length,
         links: Object.keys(syncStore.playerLinks).length,
       },
       data: {
@@ -4361,6 +4382,7 @@ async function createServer() {
           (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
         ),
         scheduleEvent: syncStore.scheduleEvent,
+        lobbies: syncStore.lobbies,
       },
     });
   });
@@ -4730,7 +4752,7 @@ async function createServer() {
       const title = cleanText(body.title, 100) || 'Матч';
       const scheduledAt = cleanText(body.scheduledAt, 40);
       const lines = [
-        '<b>Iron Mantis · Ответ по лобби</b>',
+        '<b>Iron Mantis Ответ по лобби</b>',
         `Матч: <b>${escapeHtml(title)}</b>`,
         `${escapeHtml(nickname)} (${ROLE_LABELS[role]}): ${RSVP_LABELS[response]}`,
       ];

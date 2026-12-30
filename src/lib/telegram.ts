@@ -6,6 +6,7 @@ import type {
   LobbyRsvpResponse,
   MatchLobby,
   MatchResultRecord,
+  TacticSetup,
   TelegramPlayerLink,
   TelegramReactionsMap,
 } from '../types';
@@ -755,6 +756,8 @@ export interface AdminBackupData {
   matches: Record<string, MatchResultRecord>;
   teamDrafts: Record<string, DraftPreset>;
   scheduleEvent: EventInfo | null;
+  lobbies?: Record<string, unknown>;
+  tactics?: TacticSetup[];
   playerLinks?: Record<string, TelegramPlayerLink>;
   notifSubscribers?: Record<string, unknown>;
 }
@@ -773,6 +776,8 @@ export interface AdminBackupCounts {
   matches: number;
   drafts: number;
   schedule: boolean;
+  lobbies?: number;
+  tactics?: number;
   links: number;
 }
 
@@ -809,10 +814,12 @@ export async function restoreAdminBackup(
   counts?: AdminBackupCounts;
   data?: {
     roster?: ServerRosterPlayer[];
+    formerPlayers?: ServerFormerPlayer[];
     playerTiers: Record<string, ServerPlayerTiers>;
     matches: MatchResultRecord[];
     teamDrafts: DraftPreset[];
     scheduleEvent: EventInfo | null;
+    lobbies?: Record<string, unknown>;
   };
   message?: string;
 }> {
@@ -833,10 +840,12 @@ export async function restoreAdminBackup(
       counts?: AdminBackupCounts;
       data?: {
         roster?: ServerRosterPlayer[];
+        formerPlayers?: ServerFormerPlayer[];
         playerTiers: Record<string, ServerPlayerTiers>;
         matches: MatchResultRecord[];
         teamDrafts: DraftPreset[];
         scheduleEvent: EventInfo | null;
+        lobbies?: Record<string, unknown>;
       };
       message?: string;
     } | null;

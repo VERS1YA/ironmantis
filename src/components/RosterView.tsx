@@ -1,18 +1,29 @@
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   ArrowLeftRight,
   Calendar,
+  Castle,
   Check,
   ChevronRight,
+  Coins,
+  Crosshair,
+  Crown,
+  Flame,
   History,
   Lock,
+  Medal,
   Pencil,
+  Percent,
   Plus,
   RotateCcw,
   Search,
+  Shield,
+  Star,
+  Swords,
   Trash2,
   UserPlus,
   X,
@@ -30,6 +41,7 @@ import { ROLE_LABELS, ROLE_SHORT, TIER_META, TIER_ORDER } from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
 import { CaptainBadge, RoleIcon } from './RoleIcon';
+import { TacticalSelect } from './TacticalSelect';
 
 interface RosterViewProps {
   players: PlayerProfile[];
@@ -74,6 +86,15 @@ function formatJoinedDate(dateStr?: string): string | null {
   return `${d} ${RU_MONTHS_GEN[m - 1]} ${yStr}`;
 }
 
+function pluralDaysRu(n: number): string {
+  const abs = Math.abs(Math.floor(n)) % 100;
+  const mod10 = abs % 10;
+  if (abs >= 11 && abs <= 19) return `${n} дней`;
+  if (mod10 === 1) return `${n} день`;
+  if (mod10 >= 2 && mod10 <= 4) return `${n} дня`;
+  return `${n} дней`;
+}
+
 function formatTenure(dateStr?: string): string | null {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
   const joined = new Date(`${dateStr}T00:00:00Z`);
@@ -81,12 +102,41 @@ function formatTenure(dateStr?: string): string | null {
   const diffDays = Math.floor((Date.now() - joined.getTime()) / 86400000);
   if (diffDays < 0) return null;
   if (diffDays === 0) return 'сегодня';
-  if (diffDays < 30) return `${diffDays} дн`;
-  const years = Math.floor(diffDays / 365);
-  const months = Math.floor((diffDays % 365) / 30);
-  if (years > 0 && months > 0) return `${years} г ${months} мес`;
-  if (years > 0) return `${years} г`;
-  return `${months} мес`;
+  return pluralDaysRu(diffDays);
+}
+
+type StatIconKind =
+  | 'games'
+  | 'medals'
+  | 'grades'
+  | 'kda'
+  | 'kp'
+  | 'gold'
+  | 'damage'
+  | 'tank'
+  | 'turret';
+
+function StatIcon({ kind, className = 'w-4 h-4' }: { kind: StatIconKind; className?: string }) {
+  switch (kind) {
+    case 'games':
+      return <Swords className={className} aria-hidden="true" />;
+    case 'medals':
+      return <Medal className={className} aria-hidden="true" />;
+    case 'grades':
+      return <Star className={className} aria-hidden="true" />;
+    case 'kda':
+      return <Crosshair className={className} aria-hidden="true" />;
+    case 'kp':
+      return <Percent className={className} aria-hidden="true" />;
+    case 'gold':
+      return <Coins className={className} aria-hidden="true" />;
+    case 'damage':
+      return <Flame className={className} aria-hidden="true" />;
+    case 'tank':
+      return <Shield className={className} aria-hidden="true" />;
+    case 'turret':
+      return <Castle className={className} aria-hidden="true" />;
+  }
 }
 
 function slugifyPlayerId(raw: string): string {
@@ -296,7 +346,46 @@ export function RosterView({
               <RoleIcon role={activePlayer.role} className="w-32 h-32 sm:w-40 sm:h-40" />
             </div>
 
-            <div className="relative z-10 p-4 sm:p-6 flex items-center justify-between gap-3">
+            {/* Compact top-right admin corner actions: Captain toggle & Delete */}
+            {isAdmin && (
+              <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdatePlayer({
+                      ...activePlayer,
+                      isCaptain: !activePlayer.isCaptain,
+                      updatedAt: new Date().toISOString(),
+                    })
+                  }
+                  title={activePlayer.isCaptain ? 'Снять капитана' : 'Назначить капитаном'}
+                  aria-label={activePlayer.isCaptain ? 'Снять капитана' : 'Назначить капитаном'}
+                  className={`w-7 h-7 inline-flex items-center justify-center rounded-[2px] border transition-colors ${
+                    activePlayer.isCaptain
+                      ? 'bg-[#C6F02B]/18 border-[#C6F02B]/80 text-[#C6F02B]'
+                      : 'bg-[#111315]/85 border-[#2E333B] text-[#8E95A0] hover:text-[#C6F02B] hover:border-[#C6F02B]/60'
+                  }`}
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                </button>
+                {players.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteConfirmNick('');
+                      setConfirmDeleteId(activePlayer.id);
+                    }}
+                    title="Удалить игрока"
+                    aria-label="Удалить игрока"
+                    className="w-7 h-7 inline-flex items-center justify-center rounded-[2px] border bg-rose-600/20 border-rose-500/70 text-rose-400 hover:text-white hover:border-rose-500 hover:bg-rose-600 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className={`relative z-10 p-4 sm:p-6 flex items-center justify-between gap-3 ${isAdmin ? 'pr-20 sm:pr-24' : ''}`}>
               <div className="flex items-center gap-4 min-w-0">
                 <PlayerAvatar
                   playerId={activePlayer.id}
@@ -321,17 +410,13 @@ export function RosterView({
                   <span style={{ color: roleColor }} className="font-semibold">
                     {activePlayer.role === 'sub' ? 'SUB' : ROLE_SHORT[activePlayer.role]}
                   </span>
-                  <span className="text-[#262A30]">·</span>
                   <span className="text-[#8E95A0] uppercase tracking-[0.06em]">
                     {activePlayer.isSub ? 'Запас' : 'Основа'}
                   </span>
                   {activeStats && activeStats.games > 0 && (
-                    <>
-                      <span className="text-[#262A30]">·</span>
-                      <span className="text-[#C6F02B] tabular-nums">
-                        KDA {activeStats.kda.toFixed(2)}
-                      </span>
-                    </>
+                    <span className="text-[#C6F02B] tabular-nums">
+                      KDA {activeStats.kda.toFixed(2)}
+                    </span>
                   )}
                 </div>
 
@@ -395,10 +480,10 @@ export function RosterView({
                   }
                   if (formatted) {
                     return (
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1.5 text-[11px] font-mono text-[#8E95A0]">
+                      <div className="flex items-center gap-1.5 mt-1.5 text-[11px] font-mono text-[#8E95A0] whitespace-nowrap">
                         <Calendar className="w-3 h-3 text-[#5F6670] shrink-0" />
-                        <span>
-                          В команде с <span className="text-[#CFD4DC] tabular-nums">{formatted}</span>
+                        <span className="tabular-nums">
+                          с <span className="text-[#CFD4DC]">{formatted}</span>
                           {tenure ? <span className="text-[#5F6670]"> ({tenure})</span> : null}
                         </span>
                         {isAdmin && (
@@ -410,7 +495,7 @@ export function RosterView({
                             }}
                             title="Изменить дату вступления"
                             aria-label="Изменить дату вступления"
-                            className="w-5 h-5 inline-flex items-center justify-center text-[#5F6670] hover:text-[#C6F02B] rounded-[2px] transition-colors"
+                            className="w-5 h-5 inline-flex items-center justify-center text-[#5F6670] hover:text-[#C6F02B] rounded-[2px] transition-colors shrink-0"
                           >
                             <Pencil className="w-3 h-3" />
                           </button>
@@ -426,9 +511,9 @@ export function RosterView({
                           setJoinedAtDraft(new Date().toISOString().slice(0, 10));
                           setEditingJoinedAt(true);
                         }}
-                        className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.06em] text-[#6F7782] hover:text-[#C6F02B] transition-colors"
+                        className="mt-1.5 inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.06em] text-[#6F7782] hover:text-[#C6F02B] transition-colors whitespace-nowrap"
                       >
-                        <Calendar className="w-3 h-3" />
+                        <Calendar className="w-3 h-3 shrink-0" />
                         <span>+ Дата вступления</span>
                       </button>
                     );
@@ -437,39 +522,6 @@ export function RosterView({
                 })()}
               </div>
             </div>
-
-            {canEditActive ? (
-              <button
-                onClick={() => openPicker('S')}
-                aria-label="Добавить героя"
-                title="Добавить героя"
-                className="w-9 h-9 inline-flex items-center justify-center rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[#ECEFF2] shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            ) : !editablePlayerId || (isOwnCard && needsReauth) ? (
-              <button
-                type="button"
-                onClick={onOpenTelegramAuth}
-                title={
-                  isOwnCard && needsReauth
-                    ? 'Подтвердите вход в Telegram, чтобы редактировать тирлист'
-                    : 'Авторизуйтесь, чтобы редактировать свой профиль'
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[11px] font-mono uppercase tracking-[0.06em] text-[#D4D8DD] hover:text-[#ECEFF2] transition-colors shrink-0"
-              >
-                <Lock className="w-3.5 h-3.5 text-[#5F6670]" />
-                <span>{isOwnCard && needsReauth ? 'Подтвердить' : 'Войти'}</span>
-              </button>
-            ) : (
-              <span
-                title="Можно редактировать только свой профиль"
-                aria-label="Только просмотр"
-                className="text-[#5F6670] shrink-0"
-              >
-                <Lock className="w-4 h-4" />
-              </span>
-            )}
             </div>
           </div>
 
@@ -518,57 +570,27 @@ export function RosterView({
                   <span>{activePlayer.isSub ? 'В основу' : 'В запас'}</span>
                 </button>
 
-                <select
-                  aria-label="Роль игрока"
+                <TacticalSelect
+                  ariaLabel="Роль игрока"
+                  compact
+                  uppercase
+                  className="w-[132px] shrink-0"
+                  menuMinWidth={164}
                   value={activePlayer.role === 'sub' ? 'mid' : activePlayer.role}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     onUpdatePlayer({
                       ...activePlayer,
-                      role: e.target.value as LaneRole,
+                      role: val as LaneRole,
                       updatedAt: new Date().toISOString(),
                     })
                   }
-                  className="h-7 px-2 text-[10px] font-mono uppercase tracking-[0.06em] text-[#ECEFF2] bg-[#15181C] border border-[#2E333B] focus:border-[#C6F02B] focus:outline-none rounded-[2px]"
-                >
-                  {(['top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
-                    <option key={r} value={r}>
-                      {ROLE_LABELS[r]}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdatePlayer({
-                      ...activePlayer,
-                      isCaptain: !activePlayer.isCaptain,
-                      updatedAt: new Date().toISOString(),
-                    })
-                  }
-                  className={`h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] border rounded-[2px] transition-colors ${
-                    activePlayer.isCaptain
-                      ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#C6F02B]'
-                      : 'bg-[#15181C] border-[#2E333B] text-[#8E95A0] hover:text-[#ECEFF2]'
-                  }`}
-                >
-                  <span>Капитан</span>
-                </button>
+                  options={(['top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => ({
+                    value: r,
+                    label: ROLE_LABELS[r],
+                    icon: <RoleIcon role={r} className="w-3.5 h-3.5" />,
+                  }))}
+                />
               </div>
-
-              {players.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteConfirmNick('');
-                    setConfirmDeleteId(activePlayer.id);
-                  }}
-                  className="h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-rose-300 bg-[#15181C] border border-rose-500/30 hover:bg-rose-950/40 hover:border-rose-400 rounded-[2px] transition-colors"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Удалить</span>
-                </button>
-              )}
             </div>
           )}
 
@@ -633,7 +655,7 @@ export function RosterView({
                           {activePlayer.nickname}
                         </div>
                         <div className="text-[11px] font-mono text-[#8E95A0]">
-                          {ROLE_LABELS[activePlayer.role]} · {activePlayer.isSub ? 'Запас' : 'Основа'}
+                          {ROLE_LABELS[activePlayer.role]} {activePlayer.isSub ? 'Запас' : 'Основа'}
                         </div>
                       </div>
                     </div>
@@ -683,94 +705,169 @@ export function RosterView({
             );
           })()}
 
-          {/* Profile underline tabs */}
-          <div className="flex items-center gap-6 px-4 sm:px-5 border-t border-[#262A30] bg-[#131619]">
-            <button
-              type="button"
-              onClick={() => setProfileTab('tiers')}
-              className={`py-2.5 text-[11px] font-mono font-semibold uppercase tracking-[0.08em] border-b-2 transition-colors ${
-                profileTab === 'tiers'
-                  ? 'border-[#C6F02B] text-[#ECEFF2]'
-                  : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
-              }`}
-            >
-              Тирлист
-            </button>
-            <button
-              type="button"
-              onClick={() => setProfileTab('stats')}
-              className={`py-2.5 text-[11px] font-mono font-semibold uppercase tracking-[0.08em] border-b-2 transition-colors ${
-                profileTab === 'stats'
-                  ? 'border-[#C6F02B] text-[#ECEFF2]'
-                  : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
-              }`}
-            >
-              Статистика
-            </button>
+          {/* Profile underline tabs + right action (+ Герой / Войти) */}
+          <div className="flex items-center justify-between gap-3 px-4 sm:px-5 border-t border-[#262A30] bg-[#131619]">
+            <div className="flex items-center gap-6">
+              <button
+                type="button"
+                onClick={() => setProfileTab('tiers')}
+                className={`py-2.5 text-[11px] font-mono font-semibold uppercase tracking-[0.08em] border-b-2 transition-colors ${
+                  profileTab === 'tiers'
+                    ? 'border-[#C6F02B] text-[#ECEFF2]'
+                    : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
+                }`}
+              >
+                Тирлист
+              </button>
+              <button
+                type="button"
+                onClick={() => setProfileTab('stats')}
+                className={`py-2.5 text-[11px] font-mono font-semibold uppercase tracking-[0.08em] border-b-2 transition-colors ${
+                  profileTab === 'stats'
+                    ? 'border-[#C6F02B] text-[#ECEFF2]'
+                    : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
+                }`}
+              >
+                Статистика
+              </button>
+            </div>
+
+            {canEditActive ? (
+              profileTab === 'tiers' && (
+                <button
+                  type="button"
+                  onClick={() => openPicker('S')}
+                  aria-label="Добавить героя"
+                  title="Добавить героя"
+                  className="h-7 px-2.5 inline-flex items-center gap-1 rounded-[2px] border border-[#2E333B] bg-[#15181C] hover:border-[#C6F02B] hover:text-[#C6F02B] text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#ECEFF2] transition-colors shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Герой</span>
+                </button>
+              )
+            ) : !editablePlayerId || (isOwnCard && needsReauth) ? (
+              <button
+                type="button"
+                onClick={onOpenTelegramAuth}
+                title={
+                  isOwnCard && needsReauth
+                    ? 'Подтвердите вход в Telegram, чтобы редактировать тирлист'
+                    : 'Авторизуйтесь, чтобы редактировать свой профиль'
+                }
+                className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[10px] font-mono uppercase tracking-[0.06em] text-[#D4D8DD] hover:text-[#ECEFF2] transition-colors shrink-0"
+              >
+                <Lock className="w-3 h-3 text-[#5F6670]" />
+                <span>{isOwnCard && needsReauth ? 'Подтвердить' : 'Войти'}</span>
+              </button>
+            ) : (
+              <span
+                title="Можно редактировать только свой профиль"
+                aria-label="Только просмотр"
+                className="text-[#5F6670] shrink-0"
+              >
+                <Lock className="w-3.5 h-3.5" />
+              </span>
+            )}
           </div>
         </section>
 
         {profileTab === 'stats' && activeStats ? (
           <section className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 border border-[#262A30] rounded-[2px] overflow-hidden bg-[#15181C] divide-x divide-y divide-[#1E2227]">
-              {[
-                {
-                  label: 'Количество игр',
-                  value: String(activeStats.games),
-                  sub:
-                    activeStats.games > 0
-                      ? `${activeStats.wins}W / ${activeStats.losses}L · ${activeStats.winRate}%`
-                      : 'Нет матчей',
-                  accent: 'text-[#ECEFF2]',
-                },
-                {
-                  label: 'Медалей MVP/SVP',
-                  value: `${activeStats.mvpCount}/${activeStats.svpCount}`,
-                  sub: 'MVP / SVP',
-                  accent: 'text-amber-300',
-                },
-                {
-                  label: 'Оценок S/A',
-                  value: `${activeStats.sGradeCount}/${activeStats.aGradeCount}`,
-                  sub: 'S / A',
-                  accent: 'text-orange-300',
-                },
-                {
-                  label: 'KDA',
-                  value: activeStats.games === 0 ? '0' : activeStats.kda.toFixed(2),
-                  sub: `${activeStats.avgKills}/${activeStats.avgDeaths}/${activeStats.avgAssists}`,
-                  accent: 'text-[#C6F02B]',
-                },
-                {
-                  label: 'Золото/мин',
-                  value: activeStats.avgGoldPerMin.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
-                  sub: 'в среднем',
-                  accent: 'text-amber-200',
-                },
-                {
-                  label: 'Нанёс урон/мин',
-                  value: activeStats.avgDamagePerMin.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
-                  sub: 'в среднем',
-                  accent: 'text-[#ECEFF2]',
-                },
-                {
-                  label: 'Принял урон/мин',
-                  value: activeStats.avgDamageTakenPerMin
-                    .toLocaleString('ru-RU')
-                    .replace(/\u00a0/g, ' '),
-                  sub: 'в среднем',
-                  accent: 'text-[#D4D8DD]',
-                },
-                {
-                  label: 'Урон башням за игру',
-                  value: activeStats.avgTurretDamage.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
-                  sub: 'в среднем',
-                  accent: 'text-[#D4D8DD]',
-                },
-              ].map((card) => (
-                <div key={card.label} className="p-4 sm:p-5 space-y-2">
-                  <div className="text-[10px] font-mono uppercase tracking-[0.06em] text-[#8E95A0]">
-                    {card.label}
+            <div className="grid grid-cols-2 sm:grid-cols-3 border border-[#262A30] rounded-[2px] overflow-hidden bg-[#15181C] divide-x divide-y divide-[#1E2227]">
+              {(
+                [
+                  {
+                    kind: 'games' as StatIconKind,
+                    label: 'Количество игр',
+                    value: String(activeStats.games),
+                    sub:
+                      activeStats.games > 0
+                        ? `${activeStats.wins}W / ${activeStats.losses}L ${activeStats.winRate}%`
+                        : 'Нет матчей',
+                    accent: 'text-[#ECEFF2]',
+                    iconBox: 'bg-[#1D2127] border-[#2E343D] text-[#D4D8DD]',
+                  },
+                  {
+                    kind: 'medals' as StatIconKind,
+                    label: 'Медалей MVP/SVP',
+                    value: `${activeStats.mvpCount}/${activeStats.svpCount}`,
+                    sub: 'MVP / SVP',
+                    accent: 'text-amber-300',
+                    iconBox: 'bg-amber-500/12 border-amber-400/35 text-amber-300',
+                  },
+                  {
+                    kind: 'grades' as StatIconKind,
+                    label: 'Оценок S/A',
+                    value: `${activeStats.sGradeCount}/${activeStats.aGradeCount}`,
+                    sub: 'S / A',
+                    accent: 'text-orange-300',
+                    iconBox: 'bg-orange-500/12 border-orange-400/35 text-orange-300',
+                  },
+                  {
+                    kind: 'kda' as StatIconKind,
+                    label: 'KDA',
+                    value: activeStats.games === 0 ? '0' : activeStats.kda.toFixed(2),
+                    sub: `${activeStats.avgKills}/${activeStats.avgDeaths}/${activeStats.avgAssists}`,
+                    accent: 'text-[#C6F02B]',
+                    iconBox: 'bg-[#C6F02B]/12 border-[#C6F02B]/40 text-[#C6F02B]',
+                  },
+                  {
+                    kind: 'kp' as StatIconKind,
+                    label: 'Процент участий',
+                    value: `${activeStats.killParticipation}%`,
+                    sub: 'от убийств команды',
+                    accent: 'text-emerald-300',
+                    iconBox: 'bg-emerald-500/12 border-emerald-400/35 text-emerald-300',
+                  },
+                  {
+                    kind: 'gold' as StatIconKind,
+                    label: 'Золото/мин',
+                    value: activeStats.avgGoldPerMin.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
+                    sub: 'в среднем',
+                    accent: 'text-amber-200',
+                    iconBox: 'bg-amber-400/10 border-amber-300/30 text-amber-200',
+                  },
+                  {
+                    kind: 'damage' as StatIconKind,
+                    label: 'Нанёс урон/мин',
+                    value: activeStats.avgDamagePerMin.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
+                    sub: 'в среднем',
+                    accent: 'text-[#ECEFF2]',
+                    iconBox: 'bg-rose-500/12 border-rose-400/35 text-rose-300',
+                  },
+                  {
+                    kind: 'tank' as StatIconKind,
+                    label: 'Принял урон/мин',
+                    value: activeStats.avgDamageTakenPerMin
+                      .toLocaleString('ru-RU')
+                      .replace(/\u00a0/g, ' '),
+                    sub: 'в среднем',
+                    accent: 'text-[#D4D8DD]',
+                    iconBox: 'bg-sky-500/12 border-sky-400/35 text-sky-300',
+                  },
+                  {
+                    kind: 'turret' as StatIconKind,
+                    label: 'Урон башням за игру',
+                    value: activeStats.avgTurretDamage.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
+                    sub: 'в среднем',
+                    accent: 'text-[#D4D8DD]',
+                    iconBox: 'bg-violet-500/12 border-violet-400/35 text-violet-300',
+                  },
+                ]
+              ).map((card, idx) => (
+                <div
+                  key={card.label}
+                  className={`p-4 sm:p-5 space-y-2.5 ${idx === 8 ? 'col-span-2 sm:col-span-1' : ''}`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-[2px] border inline-flex items-center justify-center shrink-0 ${card.iconBox}`}
+                    >
+                      <StatIcon kind={card.kind} className="w-4 h-4" />
+                    </span>
+                    <div className="text-[10px] font-mono uppercase tracking-[0.05em] text-[#8E95A0] leading-tight">
+                      {card.label}
+                    </div>
                   </div>
                   <div
                     className={`font-mono text-2xl sm:text-3xl font-bold tabular-nums leading-none ${card.accent}`}
@@ -903,98 +1000,200 @@ export function RosterView({
           </section>
         )}
 
-        {/* Champion Picker Modal — compact high-capacity grid */}
-        {canEditActive && pickerTier && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/80">
-            <div className="w-full max-w-4xl bg-[#15181C] border border-[#262A30] rounded-t-[2px] sm:rounded-[2px] flex flex-col max-h-[88vh] overflow-hidden">
-              <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-[#262A30] bg-[#131619] shrink-0">
-                <div className="flex items-center border border-[#262A30] bg-[#111315] rounded-[2px] divide-x divide-[#262A30]">
-                  {TIER_ORDER.map((t) => (
-                    <button
-                      key={t}
-                      onClick={() => setPickerTier(t)}
-                      className="w-9 h-8 text-xs font-mono font-bold transition-colors"
-                      style={
-                        pickerTier === t
-                          ? { backgroundColor: TIER_META[t].bg, color: TIER_META[t].color }
-                          : { color: '#5F6670' }
-                      }
-                    >
-                      {t}
-                    </button>
-                  ))}
+        {/* Champion Picker Modal — compact grid anchored cleanly to viewport */}
+        {canEditActive && pickerTier &&
+          createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Выбор героев в тирлист"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setPickerTier(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setPickerTier(null);
+                }
+              }}
+              className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 bg-black/80"
+            >
+              <div className="w-full max-w-4xl bg-[#15181C] border border-[#2E333B] rounded-[2px] flex flex-col max-h-[88dvh] sm:max-h-[84vh] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-[#262A30] bg-[#131619] shrink-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center border border-[#262A30] bg-[#111315] rounded-[2px] divide-x divide-[#262A30]">
+                      {TIER_ORDER.map((t) => {
+                        const count = activePlayer.tiers[t].length;
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setPickerTier(t)}
+                            className="h-8 px-2.5 sm:px-3 inline-flex items-center gap-1 text-xs font-mono font-bold transition-colors"
+                            style={
+                              pickerTier === t
+                                ? { backgroundColor: TIER_META[t].bg, color: TIER_META[t].color }
+                                : { color: '#6F7782' }
+                            }
+                          >
+                            <span>{t}</span>
+                            <span className="text-[10px] font-normal opacity-80 tabular-nums">
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="hidden sm:inline text-xs font-mono uppercase tracking-[0.05em] text-[#8E95A0]">
+                      Выбор героев
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPickerTier(null)}
+                    aria-label="Закрыть"
+                    className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-[#ECEFF2] hover:bg-[#1A1D21] transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  onClick={() => setPickerTier(null)}
-                  aria-label="Закрыть"
-                  className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-[#ECEFF2] hover:bg-[#1A1D21]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
 
-              <div className="px-4 sm:px-5 py-2.5 space-y-2 border-b border-[#262A30] shrink-0">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-[#5F6670] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Поиск..."
-                    className="w-full pl-9 pr-3 py-2 text-sm bg-[#111315] border border-[#262A30] rounded-[2px] text-[#ECEFF2] placeholder:text-[#5F6670] focus:outline-none focus:border-[#C6F02B]"
-                  />
+                <div className="px-3 sm:px-5 py-2.5 space-y-2 border-b border-[#262A30] bg-[#14171B] shrink-0">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-[#5F6670] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Поиск героя (рус / eng)..."
+                      className="w-full h-9 pl-9 pr-9 text-sm bg-[#111315] border border-[#2E333B] rounded-[2px] text-[#ECEFF2] placeholder:text-[#5F6670] focus:outline-none focus:border-[#C6F02B]"
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => setSearch('')}
+                        aria-label="Очистить поиск"
+                        className="w-7 h-7 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-[#ECEFF2] absolute right-1 top-1/2 -translate-y-1/2"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                      {(['all', 'top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setRoleFilter(r)}
+                          className={`inline-flex items-center gap-1 h-7 px-2.5 text-[11px] font-mono uppercase tracking-[0.05em] rounded-[2px] border transition-colors whitespace-nowrap shrink-0 ${
+                            roleFilter === r
+                              ? 'bg-[#C6F02B] border-[#C6F02B] text-[#111315] font-bold'
+                              : 'bg-[#111315] border-[#262A30] text-[#8E95A0] hover:text-[#ECEFF2] hover:border-[#3A404A]'
+                          }`}
+                        >
+                          {r === 'all' ? 'Все' : <RoleIcon role={r} className="w-3.5 h-3.5" />}
+                          {r !== 'all' && <span>{ROLE_SHORT[r]}</span>}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-[#5F6670] shrink-0">
+                      {filteredCatalog.length}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-                  {(['all', 'top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
-                    <button
-                      key={r}
-                      onClick={() => setRoleFilter(r)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono uppercase tracking-[0.05em] rounded-[2px] border transition-colors whitespace-nowrap shrink-0 ${
-                        roleFilter === r
-                          ? 'bg-[#C6F02B] border-[#C6F02B] text-[#111315] font-bold'
-                          : 'bg-[#111315] border-[#262A30] text-[#8E95A0] hover:text-[#ECEFF2]'
-                      }`}
-                    >
-                      {r === 'all' ? 'Все' : <RoleIcon role={r} className="w-3.5 h-3.5" />}
-                      {r !== 'all' && <span>{ROLE_SHORT[r]}</span>}
-                    </button>
-                  ))}
-                </div>
-              </div>
 
-              <div className="p-2.5 sm:p-4 overflow-y-auto grid grid-cols-4 sm:grid-cols-7 md:grid-cols-8 lg:grid-cols-10 gap-1.5">
-                {filteredCatalog.map((champ) => {
-                  const alreadyInThis = activePlayer.tiers[pickerTier].includes(champ.id);
-                  const alreadyAny = assignedIds.has(champ.id);
-                  return (
-                    <button
-                      key={champ.id}
-                      onClick={() => {
-                        if (alreadyInThis) {
-                          removeChamp(champ.id, pickerTier);
-                        } else {
-                          addChampToTier(champ.id, pickerTier);
-                        }
-                      }}
-                      title={champ.name}
-                      className={`flex flex-col items-center gap-1 p-1.5 rounded-[2px] border text-center transition-colors ${
-                        alreadyInThis
-                          ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#ECEFF2]'
-                          : alreadyAny
-                            ? 'bg-[#111315]/60 border-[#1E2227] text-[#5F6670] hover:text-[#D4D8DD]'
-                            : 'bg-[#111315] border-[#262A30] text-[#ECEFF2] hover:border-[#3A404A] hover:bg-[#1A1D21]'
-                      }`}
-                    >
-                      <ChampionBadge champion={champ} size="xs" />
-                      <span className="text-[10px] leading-tight font-medium truncate max-w-full">
-                        {champ.name}
-                      </span>
-                    </button>
-                  );
-                })}
+                <div className="flex-1 p-2.5 sm:p-4 overflow-y-auto overscroll-contain min-h-[200px]">
+                  {filteredCatalog.length === 0 ? (
+                    <div className="h-40 flex flex-col items-center justify-center gap-2 text-center">
+                      <div className="text-sm text-[#8E95A0]">Герой не найден</div>
+                      {(search || roleFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearch('');
+                            setRoleFilter('all');
+                          }}
+                          className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-[0.05em] text-[#ECEFF2] bg-[#1A1D21] border border-[#2E333B] hover:border-[#464D58] rounded-[2px]"
+                        >
+                          Сбросить фильтры
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-4 sm:grid-cols-7 md:grid-cols-8 lg:grid-cols-10 gap-1.5">
+                      {filteredCatalog.map((champ) => {
+                        const alreadyInThis = activePlayer.tiers[pickerTier].includes(champ.id);
+                        const otherTier = !alreadyInThis
+                          ? TIER_ORDER.find((t) => t !== pickerTier && activePlayer.tiers[t].includes(champ.id))
+                          : undefined;
+                        return (
+                          <button
+                            key={champ.id}
+                            type="button"
+                            onClick={() => {
+                              if (alreadyInThis) {
+                                removeChamp(champ.id, pickerTier);
+                              } else {
+                                addChampToTier(champ.id, pickerTier);
+                              }
+                            }}
+                            title={`${champ.name} (${champ.nameEn})`}
+                            className={`relative flex flex-col items-center gap-1 p-1.5 rounded-[2px] border text-center transition-colors ${
+                              alreadyInThis
+                                ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#ECEFF2]'
+                                : otherTier
+                                  ? 'bg-[#111315]/60 border-[#1E2227] text-[#8E95A0] hover:border-[#3A404A] hover:text-[#ECEFF2]'
+                                  : 'bg-[#111315] border-[#262A30] text-[#ECEFF2] hover:border-[#464D58] hover:bg-[#1A1D21]'
+                            }`}
+                          >
+                            {alreadyInThis && (
+                              <span className="absolute top-0.5 right-0.5 z-10 w-3.5 h-3.5 rounded-[2px] bg-[#C6F02B] text-[#111315] inline-flex items-center justify-center">
+                                <Check className="w-2.5 h-2.5 stroke-[3]" />
+                              </span>
+                            )}
+                            {otherTier && (
+                              <span
+                                className="absolute top-0.5 right-0.5 z-10 px-1 py-[1px] text-[8px] font-mono font-bold leading-none rounded-[2px] border border-[#2E333B]"
+                                style={{
+                                  backgroundColor: '#111315',
+                                  color: TIER_META[otherTier].color,
+                                }}
+                              >
+                                {otherTier}
+                              </span>
+                            )}
+                            <ChampionBadge
+                              champion={champ}
+                              size="xs"
+                              muted={Boolean(otherTier)}
+                            />
+                            <span className="text-[10px] leading-tight font-medium truncate max-w-full">
+                              {champ.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 px-3 sm:px-5 py-2.5 border-t border-[#262A30] bg-[#131619] shrink-0">
+                  <div className="text-xs font-mono text-[#8E95A0] tabular-nums">
+                    В тире <span style={{ color: TIER_META[pickerTier].color }} className="font-bold">{pickerTier}</span>:{' '}
+                    <span className="text-[#ECEFF2] font-semibold">{activePlayer.tiers[pickerTier].length}</span> / 24
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPickerTier(null)}
+                    className="h-8 px-4 text-xs font-mono font-bold uppercase tracking-[0.06em] bg-[#C6F02B] hover:bg-[#D4F750] text-[#111315] rounded-[2px] transition-colors"
+                  >
+                    Готово
+                  </button>
+                </div>
               </div>
-            </div>
-          </div>
-        )}
+            </div>,
+            document.body
+          )}
       </div>
     );
   }
@@ -1137,22 +1336,22 @@ export function RosterView({
               </label>
 
               <div className="grid grid-cols-2 gap-2.5">
-                <label className="block space-y-1">
+                <div className="block space-y-1">
                   <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
                     Роль
                   </span>
-                  <select
+                  <TacticalSelect
+                    ariaLabel="Роль нового игрока"
                     value={newRole}
-                    onChange={(e) => setNewRole(e.target.value as LaneRole)}
-                    className="w-full h-9 px-2.5 text-xs bg-[#111315] border border-[#262A30] focus:border-[#C6F02B] focus:outline-none text-[#ECEFF2] rounded-[2px]"
-                  >
-                    {(['top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => (
-                      <option key={r} value={r}>
-                        {ROLE_LABELS[r]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    onChange={(val) => setNewRole(val as LaneRole)}
+                    buttonClassName="bg-[#111315] border-[#262A30]"
+                    options={(['top', 'jungle', 'mid', 'adc', 'sup'] as const).map((r) => ({
+                      value: r,
+                      label: ROLE_LABELS[r],
+                      icon: <RoleIcon role={r} className="w-3.5 h-3.5" />,
+                    }))}
+                  />
+                </div>
 
                 <label className="block space-y-1">
                   <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0]">
@@ -1315,7 +1514,6 @@ export function RosterView({
                         <span style={{ color: roleColor }} className="font-semibold opacity-85">
                           {fp.role === 'sub' ? 'SUB' : ROLE_SHORT[fp.role]}
                         </span>
-                        <span className="text-[#262A30]">·</span>
                         <span>
                           {joinedFmt && leftFmt
                             ? `${joinedFmt} — ${leftFmt}`
@@ -1324,12 +1522,9 @@ export function RosterView({
                               : 'бывший игрок'}
                         </span>
                         {hasGames && stats && (
-                          <>
-                            <span className="text-[#262A30]">·</span>
-                            <span className="text-[#8E95A0] tabular-nums">
-                              {stats.wins}W/{stats.losses}L · KDA {stats.kda.toFixed(2)}
-                            </span>
-                          </>
+                          <span className="text-[#8E95A0] tabular-nums">
+                            {stats.wins}W/{stats.losses}L KDA {stats.kda.toFixed(2)}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -1453,21 +1648,16 @@ function RosterRow({
             <span style={{ color: roleColor }} className="font-semibold">
               {player.role === 'sub' ? 'SUB' : ROLE_SHORT[player.role]}
             </span>
-            <span className="text-[#262A30]">·</span>
             <span className="text-[#5F6670] uppercase tracking-[0.06em]">
               {player.isSub ? 'Запас' : 'Основа'}
             </span>
-            <span className="hidden md:inline text-[#262A30]">·</span>
             <span className="hidden md:inline text-[#5F6670] tabular-nums">
               {totalHeroes} героев
             </span>
             {formatJoinedDate(player.joinedAt) && (
-              <>
-                <span className="hidden sm:inline text-[#262A30]">·</span>
-                <span className="hidden sm:inline text-[#6F7782] tabular-nums">
-                  с {formatJoinedDate(player.joinedAt)}
-                </span>
-              </>
+              <span className="hidden sm:inline text-[#6F7782] tabular-nums">
+                с {formatJoinedDate(player.joinedAt)}
+              </span>
             )}
           </div>
         </div>

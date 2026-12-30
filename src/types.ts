@@ -143,6 +143,8 @@ export interface EnemyMatchStat {
   role: LaneRole;
   nickname: string;
   championId?: string;
+  medal?: MatchMedal;
+  grade?: MatchGrade;
   kills: number;
   deaths: number;
   assists: number;
@@ -207,6 +209,7 @@ export interface ComputedPlayerStats {
   avgDamagePerMin: number;
   avgDamageTakenPerMin: number;
   avgTurretDamage: number;
+  killParticipation: number;
 }
 
 export type TelegramReactionsMap = Record<

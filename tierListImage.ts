@@ -341,7 +341,7 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
 
   const roleShort = ROLE_TEXT[input.role] || input.role.toUpperCase();
   const roleColor = ROLE_FRAME_COLOR[input.role.toLowerCase()] || '#8E95A0';
-  const roleLabel = input.isSub && roleShort !== 'SUB' ? `SUB  ·  ${roleShort}` : roleShort;
+  const roleLabel = input.isSub && roleShort !== 'SUB' ? `SUB  ${roleShort}` : roleShort;
 
   const nickImg = await renderTextImage({
     text: input.nickname,
@@ -442,7 +442,7 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
   // Footer
   const footerY = footerLineY + 12;
   const footLeft = await renderTextImage({
-    text: 'IRON MANTIS  ·  WILD RIFT',
+    text: 'IRON MANTIS   WILD RIFT',
     color: '#5F6670',
     bold: true,
     fontSizePx: 13,

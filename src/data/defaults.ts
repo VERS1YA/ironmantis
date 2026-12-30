@@ -8,7 +8,7 @@ import type {
 } from '../types';
 
 export const DEFAULT_EVENT: EventInfo = {
-  title: 'Mantis Cup Season 4 · BO3',
+  title: 'Mantis Cup Season 4 BO3',
   category: 'tournament',
   scheduledAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000 + 3 * 60 * 60 * 1000).toISOString(),
   opponent: 'Obsidian Wolves',
@@ -190,22 +190,22 @@ export const MAP_TOWERS: MapTower[] = [
 
 export const MAP_OBJECTIVES: MapObjective[] = [
   // Epic river pits
-  { id: 'baron', name: 'Барон / Герольд', short: 'Б', x: 35.2, y: 26.8, kind: 'baron', respawnText: 'Герольд 5:00 · Барон 12:00' },
-  { id: 'dragon', name: 'Дракон', short: 'Д', x: 65.5, y: 70.5, kind: 'dragon', respawnText: 'Спавн 5:00 · Респавн 5:00' },
+  { id: 'baron', name: 'Барон / Герольд', short: 'Б', x: 35.2, y: 26.8, kind: 'baron', respawnText: 'Герольд 5:00 Барон 12:00' },
+  { id: 'dragon', name: 'Дракон', short: 'Д', x: 65.5, y: 70.5, kind: 'dragon', respawnText: 'Спавн 5:00 Респавн 5:00' },
 
   // 4 Major Buff camps (Wild Rift bracketed gold orb icon)
-  { id: 'blue-b', name: 'Синий бафф (С)', short: 'SB', x: 27.5, y: 47.0, kind: 'blue', respawnText: '0:20 · Респавн 2:30' },
-  { id: 'red-b', name: 'Красный бафф (С)', short: 'RB', x: 53.2, y: 73.8, kind: 'red', respawnText: '0:20 · Респавн 2:30' },
-  { id: 'red-r', name: 'Красный бафф (К)', short: 'RB', x: 47.8, y: 22.8, kind: 'red', respawnText: '0:20 · Респавн 2:30' },
-  { id: 'blue-r', name: 'Синий бафф (К)', short: 'SB', x: 74.2, y: 50.0, kind: 'blue', respawnText: '0:20 · Респавн 2:30' },
+  { id: 'blue-b', name: 'Синий бафф (С)', short: 'SB', x: 27.5, y: 47.0, kind: 'blue', respawnText: '0:20 Респавн 2:30' },
+  { id: 'red-b', name: 'Красный бафф (С)', short: 'RB', x: 53.2, y: 73.8, kind: 'red', respawnText: '0:20 Респавн 2:30' },
+  { id: 'red-r', name: 'Красный бафф (К)', short: 'RB', x: 47.8, y: 22.8, kind: 'red', respawnText: '0:20 Респавн 2:30' },
+  { id: 'blue-r', name: 'Синий бафф (К)', short: 'SB', x: 74.2, y: 50.0, kind: 'blue', respawnText: '0:20 Респавн 2:30' },
 
   // 8 Small jungle camps (Wild Rift amber diamond icon)
-  { id: 'gromp-b', name: 'Громп (С)', short: '♦', x: 18.0, y: 38.0, kind: 'camp', respawnText: '0:20 · Респавн 1:30' },
-  { id: 'wolves-b', name: 'Волки (С)', short: '♦', x: 24.5, y: 56.8, kind: 'camp', respawnText: '0:20 · Респавн 1:30' },
-  { id: 'raptors-b', name: 'Птицы (С)', short: '♦', x: 46.5, y: 66.8, kind: 'camp', respawnText: '0:20 · Респавн 1:30' },
-  { id: 'krugs-b', name: 'Крамлы (С)', short: '♦', x: 64.2, y: 78.5, kind: 'camp', respawnText: '0:20 · Респавн 1:30' },
-  { id: 'krugs-r', name: 'Крамлы (К)', short: '♦', x: 37.5, y: 17.8, kind: 'camp', respawnText: '0:20 · Респавн 1:30' },
-  { id: 'raptors-r', name: 'Птицы (К)', short: '♦', x: 52.8, y: 31.8, kind: 'camp', respawnText: '0:20 · Респавн 1:30' },
-  { id: 'wolves-r', name: 'Волки (К)', short: '♦', x: 76.2, y: 39.5, kind: 'camp', respawnText: '0:20 · Респавн 1:30' },
-  { id: 'gromp-r', name: 'Громп (К)', short: '♦', x: 84.5, y: 56.8, kind: 'camp', respawnText: '0:20 · Респавн 1:30' },
+  { id: 'gromp-b', name: 'Громп (С)', short: '♦', x: 18.0, y: 38.0, kind: 'camp', respawnText: '0:20 Респавн 1:30' },
+  { id: 'wolves-b', name: 'Волки (С)', short: '♦', x: 24.5, y: 56.8, kind: 'camp', respawnText: '0:20 Респавн 1:30' },
+  { id: 'raptors-b', name: 'Птицы (С)', short: '♦', x: 46.5, y: 66.8, kind: 'camp', respawnText: '0:20 Респавн 1:30' },
+  { id: 'krugs-b', name: 'Крамлы (С)', short: '♦', x: 64.2, y: 78.5, kind: 'camp', respawnText: '0:20 Респавн 1:30' },
+  { id: 'krugs-r', name: 'Крамлы (К)', short: '♦', x: 37.5, y: 17.8, kind: 'camp', respawnText: '0:20 Респавн 1:30' },
+  { id: 'raptors-r', name: 'Птицы (К)', short: '♦', x: 52.8, y: 31.8, kind: 'camp', respawnText: '0:20 Респавн 1:30' },
+  { id: 'wolves-r', name: 'Волки (К)', short: '♦', x: 76.2, y: 39.5, kind: 'camp', respawnText: '0:20 Респавн 1:30' },
+  { id: 'gromp-r', name: 'Громп (К)', short: '♦', x: 84.5, y: 56.8, kind: 'camp', respawnText: '0:20 Респавн 1:30' },
 ];
