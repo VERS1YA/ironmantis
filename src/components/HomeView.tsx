@@ -24,7 +24,7 @@ import {
 } from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
-import { CaptainBadge, RoleIcon } from './RoleIcon';
+import { RoleIcon } from './RoleIcon';
 
 interface HomeViewProps {
   event: EventInfo;
@@ -271,9 +271,9 @@ export function HomeView({
 
           {/* Body */}
           <div className="relative z-10 px-4 sm:px-6 py-5 sm:py-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-7">
-            {/* Left: Framed emblem + cinematic title + metadata + recent form */}
+            {/* Left: Borderless emblem + cinematic title + metadata + recent form */}
             <div className="flex items-start gap-4 sm:gap-5 min-w-0 max-w-2xl">
-              <div className="relative w-16 h-16 sm:w-[76px] sm:h-[76px] rounded-[2px] border border-[#C6F02B]/35 bg-black shrink-0 flex items-center justify-center overflow-hidden">
+              <div className="relative w-16 h-16 sm:w-[76px] sm:h-[76px] shrink-0 flex items-center justify-center">
                 {!crestError ? (
                   <img
                     src={TEAM_EMBLEM_URL}
@@ -281,7 +281,7 @@ export function HomeView({
                     decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setCrestError(true)}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
                   />
                 ) : (
                   <span className="font-display text-lg font-bold tracking-wider text-[#C6F02B]">
@@ -479,7 +479,6 @@ export function HomeView({
                       <span className="font-display text-[15px] font-bold text-[#ECEFF2] tracking-[0.015em] truncate group-hover:text-[#C6F02B] transition-colors">
                         {player.nickname}
                       </span>
-                      {player.isCaptain && <CaptainBadge />}
                     </div>
                     <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#8E95A0] mt-0.5">
                       <RoleIcon role={player.role} className="w-3 h-3 shrink-0" />

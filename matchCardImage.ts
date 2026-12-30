@@ -19,7 +19,7 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 const FONT_BOLD = path.resolve(__dirname, 'server-assets/fonts/LiberationSans-Bold.ttf');
 const FONT_REGULAR = path.resolve(__dirname, 'server-assets/fonts/LiberationSans-Regular.ttf');
-const EMBLEM_PATH = path.join(PUBLIC_DIR, 'assets/aistudio/1798492061595_b5267819.jpg');
+const EMBLEM_PATH = path.join(PUBLIC_DIR, 'assets/aistudio/iron_mantis_emblem.png');
 
 const CHAMP_BY_ID = new Map<string, Champion>(CHAMPIONS.map((c) => [c.id, c]));
 
@@ -220,22 +220,11 @@ async function buildChampionPortrait(
 }
 
 async function buildTeamEmblem(size: number): Promise<Buffer> {
-  const radius = 2;
-  const mask = roundedMaskSvg(size, radius);
-  const frameSvg = Buffer.from(
-    `<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg">
-      <rect x="0.5" y="0.5" width="${size - 1}" height="${size - 1}" rx="${radius}" ry="${radius}" fill="none" stroke="#C6F02B" stroke-opacity="0.55" stroke-width="1.5"/>
-    </svg>`
-  );
   if (fs.existsSync(EMBLEM_PATH)) {
     try {
       return await sharp(EMBLEM_PATH)
-        .resize(size, size, { fit: 'cover', position: 'center' })
+        .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
         .ensureAlpha()
-        .composite([
-          { input: mask, blend: 'dest-in' },
-          { input: frameSvg, blend: 'over' },
-        ])
         .png()
         .toBuffer();
     } catch {
@@ -245,8 +234,7 @@ async function buildTeamEmblem(size: number): Promise<Buffer> {
   const base = await sharp(
     Buffer.from(
       `<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg">
-        <rect width="${size}" height="${size}" rx="${radius}" ry="${radius}" fill="#171A1E"/>
-        <rect x="0.5" y="0.5" width="${size - 1}" height="${size - 1}" rx="${radius}" ry="${radius}" fill="none" stroke="#C6F02B" stroke-width="1.5"/>
+        <rect width="${size}" height="${size}" rx="2" ry="2" fill="#171A1E"/>
       </svg>`
     )
   )

@@ -80,7 +80,7 @@ export function PWAInstallButton({ variant = 'drawer', onAction }: PWAInstallBut
                   <img
                     src={TEAM_EMBLEM_URL}
                     alt="Iron Mantis"
-                    className="w-6 h-6 rounded-[2px] object-cover border border-[#323740]"
+                    className="w-6 h-6 object-contain"
                   />
                   <h3 className="font-display text-sm font-bold uppercase tracking-[0.06em] text-[#ECEFF2]">
                     Установка на iOS

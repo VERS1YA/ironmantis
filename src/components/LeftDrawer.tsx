@@ -92,14 +92,14 @@ export function LeftDrawer({
         {/* Header */}
         <div className="flex items-center justify-between px-4 h-14 border-b border-[#262A30] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-[2px] overflow-hidden bg-black border border-[#323740] shrink-0 flex items-center justify-center">
+            <div className="w-7 h-7 shrink-0 flex items-center justify-center">
               {!imgFailed ? (
                 <img
                   src={TEAM_EMBLEM_URL}
                   alt="Iron Mantis"
                   referrerPolicy="no-referrer"
                   onError={() => setImgFailed(true)}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain"
                 />
               ) : (
                 <span className="font-display font-bold text-[10px] text-[#C6F02B]">IM</span>
