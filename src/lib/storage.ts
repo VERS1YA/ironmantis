@@ -14,7 +14,9 @@ import {
 import { db, handleFirestoreError, isFirestoreOfflineError, OperationType } from './firebase';
 import { DEFAULT_DRAFTS, DEFAULT_EVENT, DEFAULT_MATCH, DEFAULT_PLAYERS } from '../data/defaults';
 import {
+  MAX_FEATURED_CHAMPIONS,
   MAX_POOL_CATEGORY_SIZE,
+  normalizeFeaturedChampions,
   normalizePoolMap,
   type DraftPreset,
   type EventCategory,
@@ -75,9 +77,11 @@ function sanitizeArray(arr: string[], maxLen: number): string[] {
 
 function normalizePlayer(p: PlayerProfile): PlayerProfile {
   const normalizedTiers = normalizePoolMap(p.tiers, MAX_POOL_CATEGORY_SIZE);
+  const featured = Array.isArray(p.featured) ? normalizeFeaturedChampions(p.featured) : undefined;
   const base: PlayerProfile = {
     ...p,
     tiers: normalizedTiers,
+    ...(featured !== undefined ? { featured } : {}),
   };
   if (base.id === 'turbopudge2007') {
     return {
@@ -257,6 +261,9 @@ export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
                 },
                 MAX_POOL_CATEGORY_SIZE
               ),
+        ...(Array.isArray(d.featuredChampions)
+          ? { featured: normalizeFeaturedChampions(d.featuredChampions) }
+          : {}),
         updatedAt: toOptionalIsoString(d.updatedAt),
       });
     });
@@ -288,6 +295,10 @@ export async function saveSharedPlayerToCloud(uid: string, player: PlayerProfile
       poolConfident: sanitizeArray(player.tiers.confident, MAX_POOL_CATEGORY_SIZE),
       poolStable: sanitizeArray(player.tiers.stable, MAX_POOL_CATEGORY_SIZE),
       poolSituational: sanitizeArray(player.tiers.situational, MAX_POOL_CATEGORY_SIZE),
+      featuredChampions: sanitizeArray(
+        normalizeFeaturedChampions(player.featured),
+        MAX_FEATURED_CHAMPIONS
+      ),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

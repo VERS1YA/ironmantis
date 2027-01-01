@@ -4,7 +4,7 @@ import { TIER_META } from '../types';
 
 interface ChampionBadgeProps {
   champion: Champion;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'full';
   tier?: TierKey;
   showName?: boolean;
   muted?: boolean;
@@ -16,6 +16,7 @@ const SIZE_CLASSES: Record<NonNullable<ChampionBadgeProps['size']>, string> = {
   sm: 'w-9 h-9 text-xs rounded-[2px]',
   md: 'w-11 h-11 text-sm rounded-[2px]',
   lg: 'w-14 h-14 text-base rounded-[2px]',
+  full: 'w-full h-full text-xs rounded-[2px]',
 };
 
 export function ChampionBadge({

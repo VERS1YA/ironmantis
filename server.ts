@@ -7,8 +7,10 @@ import express from 'express';
 import { DEFAULT_PLAYERS } from './src/data/defaults.ts';
 import { computePlayerStats, formatPlayerStatsLines, parseDurationSeconds } from './src/lib/stats.ts';
 import {
+  MAX_FEATURED_CHAMPIONS,
   MAX_POOL_CATEGORY_SIZE,
   createEmptyPool,
+  normalizeFeaturedChampions,
   normalizePoolMap,
   type EnemyMatchStat,
   type EventCategory,
@@ -403,6 +405,7 @@ interface TrackedLobby {
 }
 
 interface StoredPlayerPool extends TierListMap {
+  featured?: string[];
   updatedAt: string;
 }
 
@@ -877,6 +880,13 @@ function sanitizePoolMap(raw: unknown): TierListMap {
   };
 }
 
+function sanitizeFeaturedList(raw: unknown): string[] {
+  return normalizeFeaturedChampions(raw)
+    .map((id) => id.trim().toLowerCase())
+    .filter((id) => CHAMP_ID_RE.test(id))
+    .slice(0, MAX_FEATURED_CHAMPIONS);
+}
+
 function getUpstashConfig(): { url: string; token: string } | null {
   const rawUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
   const token = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
@@ -1003,6 +1013,7 @@ function parseSyncStoreObject(
         const clean = sanitizePoolMap(t);
         playerPools[pid] = {
           ...clean,
+          ...(Array.isArray(t.featured) ? { featured: sanitizeFeaturedList(t.featured) } : {}),
           updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date().toISOString(),
         };
       }
@@ -2162,6 +2173,7 @@ async function sendPlayerProfileCard(
     role: defaultPlayer?.role || known?.role || fallbackRole || 'flex',
     isSub: defaultPlayer?.isSub,
     tiers,
+    featured: overridePool?.featured,
     updatedAt: overridePool?.updatedAt || defaultPlayer?.updatedAt,
   };
   const cacheKey = getTierListCacheKey(cardInput);
@@ -3919,8 +3931,15 @@ async function createServer() {
     }
 
     const cleanPool = sanitizePoolMap(rawPool);
+    const existingFeatured = syncStore.playerPools[playerId]?.featured;
+    const nextFeatured = Array.isArray(rawPool.featured)
+      ? sanitizeFeaturedList(rawPool.featured)
+      : Array.isArray(body?.featured)
+        ? sanitizeFeaturedList(body.featured)
+        : existingFeatured;
     const next: StoredPlayerPool = {
       ...cleanPool,
+      ...(nextFeatured !== undefined ? { featured: nextFeatured } : {}),
       updatedAt: new Date().toISOString(),
     };
 
@@ -3936,6 +3955,7 @@ async function createServer() {
       role: defaultPlayer?.role || knownPlayer?.role || 'flex',
       isSub: defaultPlayer?.isSub,
       tiers: cleanPool,
+      featured: next.featured,
       updatedAt: next.updatedAt,
     }).catch(() => {
       // Non-fatal background cache warm-up
@@ -4920,7 +4940,7 @@ async function createServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

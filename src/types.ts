@@ -22,6 +22,7 @@ export interface TierListMap {
 }
 
 export const MAX_POOL_CATEGORY_SIZE = 48;
+export const MAX_FEATURED_CHAMPIONS = 5;
 
 export function createEmptyPool(): TierListMap {
   return { confident: [], stable: [], situational: [] };
@@ -86,6 +87,17 @@ export function normalizePoolMap(
   };
 }
 
+export function normalizeFeaturedChampions(raw: unknown): string[] {
+  return cleanPoolIds(raw, MAX_FEATURED_CHAMPIONS);
+}
+
+export function getPlayerPreviewChampions(
+  player: Pick<PlayerProfile, 'featured' | 'tiers'>,
+  maxCount: number = MAX_FEATURED_CHAMPIONS
+): string[] {
+  return normalizeFeaturedChampions(player.featured).slice(0, maxCount);
+}
+
 export interface PlayerProfile {
   id: string;
   nickname: string;
@@ -95,6 +107,7 @@ export interface PlayerProfile {
   bio: string;
   joinedAt?: string; // YYYY-MM-DD
   tiers: TierListMap;
+  featured?: string[];
   updatedAt?: string;
 }
 

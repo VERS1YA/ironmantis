@@ -3,7 +3,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp, { type OverlayOptions } from 'sharp';
 import { CHAMPIONS } from './src/data/champions.ts';
-import { TIER_META, TIER_ORDER, type Champion, type TierKey, type TierListMap } from './src/types.ts';
+import {
+  TIER_META,
+  TIER_ORDER,
+  getPlayerPreviewChampions,
+  type Champion,
+  type TierKey,
+  type TierListMap,
+} from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -238,12 +245,14 @@ export interface TierListCardInput {
   role: string;
   isSub?: boolean;
   tiers: TierListMap;
+  featured?: string[];
   updatedAt?: string;
 }
 
 export function getTierListCacheKey(input: TierListCardInput): string {
   const tiersSig = TIER_ORDER.map((t) => `${t}:${(input.tiers[t] || []).join(',')}`).join(';');
-  return `${input.playerId}|${input.nickname}|${input.role}|${input.isSub ? 1 : 0}|${input.updatedAt || ''}|${tiersSig}`;
+  const featuredSig = (input.featured || []).join(',');
+  return `${input.playerId}|${input.nickname}|${input.role}|${input.isSub ? 1 : 0}|${input.updatedAt || ''}|${featuredSig}|${tiersSig}`;
 }
 
 function cornerTicksSvg(x: number, y: number, w: number, h: number, tick = 14): string {
@@ -390,19 +399,51 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
     { input: roleImg.input, left: textStartX, top: bodyTop + 72 }
   );
 
-  const countLabelImg = await renderTextImage({
-    text: `${totalCount} ГЕРОЕВ`,
-    color: '#5F6670',
-    bold: true,
-    fontSizePx: 13,
-  });
-  composites.push({
-    input: countLabelImg.input,
-    left: PAD + INNER_W - 20 - countLabelImg.width,
-    top: bodyTop + Math.round((HEADER_BODY_H - countLabelImg.height) / 2),
-  });
+  const previewIds = getPlayerPreviewChampions(
+    { featured: input.featured, tiers: input.tiers },
+    5
+  );
+  if (previewIds.length > 0) {
+    const featSz = 50;
+    const featGap = 6;
+    const featRowW = previewIds.length * featSz + (previewIds.length - 1) * featGap;
+    const featStartX = PAD + INNER_W - 20 - featRowW;
+    const featLabelImg = await renderTextImage({
+      text: `ТОП-5  ${totalCount} ГЕРОЕВ`,
+      color: '#5F6670',
+      bold: true,
+      fontSizePx: 11,
+    });
+    composites.push({
+      input: featLabelImg.input,
+      left: PAD + INNER_W - 20 - featLabelImg.width,
+      top: bodyTop + 18,
+    });
+    const featPortraits = await Promise.all(
+      previewIds.map((champId) => buildChampionPortrait(CHAMP_BY_ID.get(champId), champId, featSz, 2))
+    );
+    for (let i = 0; i < featPortraits.length; i += 1) {
+      composites.push({
+        input: featPortraits[i],
+        left: featStartX + i * (featSz + featGap),
+        top: bodyTop + 38,
+      });
+    }
+  } else {
+    const countLabelImg = await renderTextImage({
+      text: `${totalCount} ГЕРОЕВ`,
+      color: '#5F6670',
+      bold: true,
+      fontSizePx: 13,
+    });
+    composites.push({
+      input: countLabelImg.input,
+      left: PAD + INNER_W - 20 - countLabelImg.width,
+      top: bodyTop + Math.round((HEADER_BODY_H - countLabelImg.height) / 2),
+    });
+  }
 
-  // Render tier badges + champion portrait tiles (no hero captions)
+  // Render pool category labels + champion portrait tiles (no hero captions)
   for (let rIdx = 0; rIdx < rowLayouts.length; rIdx += 1) {
     const rl = rowLayouts[rIdx];
     const rowY = rowTopYs[rIdx];
@@ -415,7 +456,7 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
       fontSizePx: 21,
     });
     const tierCount = await renderTextImage({
-      text: `${rl.ids.length} шт`,
+      text: String(rl.ids.length),
       color: '#8E95A0',
       bold: false,
       fontSizePx: 14,

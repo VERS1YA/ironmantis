@@ -1,6 +1,7 @@
 import { auth } from './firebase';
 import {
   MAX_POOL_CATEGORY_SIZE,
+  normalizeFeaturedChampions,
   normalizePoolMap,
   type DraftPreset,
   type EventInfo,
@@ -236,6 +237,7 @@ export async function revokeTelegramSession(sessionToken: string): Promise<void>
 }
 
 export interface ServerPlayerTiers extends TierListMap {
+  featured?: string[];
   updatedAt: string;
 }
 
@@ -258,6 +260,9 @@ export async function fetchServerPlayerTiers(): Promise<Record<string, ServerPla
       if (!val || typeof val !== 'object') continue;
       out[pid] = {
         ...normalizePoolMap(val, MAX_POOL_CATEGORY_SIZE),
+        ...(Array.isArray(val.featured)
+          ? { featured: normalizeFeaturedChampions(val.featured) }
+          : {}),
         updatedAt: typeof val.updatedAt === 'string' ? val.updatedAt : new Date().toISOString(),
       };
     }
@@ -539,7 +544,8 @@ export async function saveServerSchedule(
 export async function saveServerPlayerTiers(
   playerId: string,
   pool: TierListMap,
-  tgSessionToken?: string | null
+  tgSessionToken?: string | null,
+  featured?: string[]
 ): Promise<TelegramNotifyResult> {
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -557,7 +563,12 @@ export async function saveServerPlayerTiers(
     const resp = await fetch(`/api/players/${encodeURIComponent(playerId)}/tiers`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ pool }),
+      body: JSON.stringify({
+        pool: {
+          ...pool,
+          ...(featured !== undefined ? { featured: normalizeFeaturedChampions(featured) } : {}),
+        },
+      }),
     });
     const data = (await resp.json().catch(() => ({}))) as TelegramNotifyResult;
     if (!resp.ok || !data.ok) {

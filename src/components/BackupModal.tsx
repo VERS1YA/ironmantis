@@ -19,6 +19,7 @@ import {
 } from '../lib/telegram';
 import {
   MAX_POOL_CATEGORY_SIZE,
+  normalizeFeaturedChampions,
   normalizePoolMap,
   type DraftPreset,
   type EventInfo,
@@ -276,17 +277,26 @@ export function BackupModal({
         if (!isPlainRecord(val)) continue;
         mergedPools[pid] = {
           ...normalizePoolMap(val, MAX_POOL_CATEGORY_SIZE),
+          ...(Array.isArray(val.featured)
+            ? { featured: normalizeFeaturedChampions(val.featured) }
+            : {}),
           updatedAt: typeof val.updatedAt === 'string' ? val.updatedAt : new Date().toISOString(),
         };
       }
       for (const p of players) {
-        if (countChampionsInPool(p.tiers) === 0) continue;
+        const hasFeatured = Array.isArray(p.featured) && p.featured.length > 0;
+        if (countChampionsInPool(p.tiers) === 0 && !hasFeatured) continue;
         const existing = mergedPools[p.id];
         if (!existing || countChampionsInPool(existing) === 0) {
           mergedPools[p.id] = {
             ...normalizePoolMap(p.tiers, MAX_POOL_CATEGORY_SIZE),
+            ...(Array.isArray(p.featured)
+              ? { featured: normalizeFeaturedChampions(p.featured) }
+              : {}),
             updatedAt: p.updatedAt || new Date().toISOString(),
           };
+        } else if (hasFeatured && (!Array.isArray(existing.featured) || existing.featured.length === 0)) {
+          existing.featured = normalizeFeaturedChampions(p.featured);
         }
       }
 

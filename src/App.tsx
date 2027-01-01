@@ -77,6 +77,7 @@ import {
 import {
   MAX_POOL_CATEGORY_SIZE,
   createEmptyPool,
+  normalizeFeaturedChampions,
   normalizePoolMap,
   type DraftPreset,
   type EventInfo,
@@ -242,9 +243,18 @@ function AppShell() {
         // Prefer server pool if newer/equal OR if base has empty pool while server has saved heroes
         if (remoteTime >= localTime || (localCount === 0 && remoteCount > 0)) {
           changed = true;
+          const nextFeatured =
+            remoteTime >= localTime && Array.isArray(remote.featured)
+              ? normalizeFeaturedChampions(remote.featured)
+              : Array.isArray(p.featured)
+                ? normalizeFeaturedChampions(p.featured)
+                : Array.isArray(remote.featured)
+                  ? normalizeFeaturedChampions(remote.featured)
+                  : undefined;
           return {
             ...p,
             tiers: normalizePoolMap(remote, MAX_POOL_CATEGORY_SIZE),
+            ...(nextFeatured !== undefined ? { featured: nextFeatured } : {}),
             updatedAt: remoteTime >= localTime ? remote.updatedAt : p.updatedAt || remote.updatedAt,
           };
         }
@@ -673,6 +683,9 @@ function AppShell() {
           const updated: PlayerProfile = {
             ...p,
             tiers: normalizePoolMap(restored, MAX_POOL_CATEGORY_SIZE),
+            ...(Array.isArray(restored.featured)
+              ? { featured: normalizeFeaturedChampions(restored.featured) }
+              : {}),
             updatedAt: restored.updatedAt || nowIso,
           };
           updatedPlayersList.push(updated);
@@ -822,7 +835,9 @@ function AppShell() {
 
       const prevPlayer = players.find((p) => p.id === updated.id);
       const tiersChanged =
-        !prevPlayer || JSON.stringify(prevPlayer.tiers) !== JSON.stringify(updated.tiers);
+        !prevPlayer ||
+        JSON.stringify(prevPlayer.tiers) !== JSON.stringify(updated.tiers) ||
+        JSON.stringify(prevPlayer.featured || []) !== JSON.stringify(updated.featured || []);
       const metaChanged =
         !prevPlayer ||
         prevPlayer.nickname !== updated.nickname ||
@@ -864,7 +879,12 @@ function AppShell() {
 
       if (!tiersChanged) return;
 
-      void saveServerPlayerTiers(updated.id, updated.tiers, tgSessionToken).then((res) => {
+      void saveServerPlayerTiers(
+        updated.id,
+        updated.tiers,
+        tgSessionToken,
+        updated.featured
+      ).then((res) => {
         if (!res.ok) {
           if (res.status === 401 && !admin) {
             setTgSessionValid(false);

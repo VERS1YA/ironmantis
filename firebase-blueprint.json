@@ -52,6 +52,7 @@
         "poolConfident": { "type": "array", "description": "Герои категории Уверенно (до 48)" },
         "poolStable": { "type": "array", "description": "Герои категории Стабильно (до 48)" },
         "poolSituational": { "type": "array", "description": "Герои категории Ситуативно (до 48)" },
+        "featuredChampions": { "type": "array", "description": "До 5 лучших героев для превью профиля" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "id", "nickname", "role", "isSub", "isPublic", "poolConfident", "poolStable", "poolSituational", "updatedAt"]

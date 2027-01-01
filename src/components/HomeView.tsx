@@ -21,6 +21,7 @@ import {
   EVENT_CATEGORY_LABELS,
   ROLE_SHORT,
   TEAM_EMBLEM_URL,
+  getPlayerPreviewChampions,
 } from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
@@ -447,23 +448,23 @@ export function HomeView({
 
         <div className="border border-[#262A30] bg-[#15181C] rounded-[2px] divide-y divide-[#1E2227]">
           {/* Table column labels (desktop) */}
-          <div className="hidden sm:grid sm:grid-cols-[1fr_7rem_7.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
+          <div className="hidden sm:grid sm:grid-cols-[1fr_6.5rem_10.75rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
             <span>Игрок / Роль</span>
             <span className="text-right">KDA / Игры</span>
-            <span className="text-right">Уверенно</span>
+            <span className="text-right">Топ-5</span>
             <span />
           </div>
 
           {mainRoster.map((player) => {
             const st = playerStatsMap[player.id];
             const roleColor = ROLE_FRAME_COLORS[player.role] || ROLE_FRAME_COLORS.sub;
-            const sHeroes = player.tiers.confident.map(getChampion).filter(Boolean).slice(0, 3);
+            const sHeroes = getPlayerPreviewChampions(player, 5).map(getChampion).filter(Boolean);
             const hasGames = Boolean(st && st.games > 0);
             return (
               <button
                 key={player.id}
                 onClick={() => onOpenPlayer(player.id)}
-                className="group w-full grid grid-cols-[1fr_auto_1rem] sm:grid-cols-[1fr_7rem_7.5rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-2.5 text-left hover:bg-[#1A1D21] transition-colors"
+                className="group w-full grid grid-cols-[1fr_auto_1rem] sm:grid-cols-[1fr_6.5rem_10.75rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-2.5 text-left hover:bg-[#1A1D21] transition-colors"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <PlayerAvatar

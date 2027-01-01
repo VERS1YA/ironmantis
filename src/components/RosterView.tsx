@@ -25,11 +25,12 @@ import {
   Star,
   Swords,
   Trash2,
+  Trophy,
   UserPlus,
   X,
 } from 'lucide-react';
 import { CHAMPIONS, getChampion } from '../data/champions';
-import { computePlayerStats } from '../lib/stats';
+import { computePlayerChampionStats, computePlayerStats } from '../lib/stats';
 import type {
   FormerPlayerEntry,
   LaneRole,
@@ -38,12 +39,16 @@ import type {
   TierKey,
 } from '../types';
 import {
+  LANE_ORDER,
+  MAX_FEATURED_CHAMPIONS,
   MAX_POOL_CATEGORY_SIZE,
   ROLE_LABELS,
   ROLE_SHORT,
   TIER_META,
   TIER_ORDER,
   createEmptyPool,
+  getPlayerPreviewChampions,
+  normalizeFeaturedChampions,
 } from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
@@ -123,26 +128,34 @@ type StatIconKind =
   | 'tank'
   | 'turret';
 
-function StatIcon({ kind, className = 'w-4 h-4' }: { kind: StatIconKind; className?: string }) {
+function StatIcon({
+  kind,
+  className = 'w-6 h-6',
+  strokeWidth = 1.75,
+}: {
+  kind: StatIconKind;
+  className?: string;
+  strokeWidth?: number;
+}) {
   switch (kind) {
     case 'games':
-      return <Swords className={className} aria-hidden="true" />;
+      return <Swords className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'medals':
-      return <Medal className={className} aria-hidden="true" />;
+      return <Medal className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'grades':
-      return <Star className={className} aria-hidden="true" />;
+      return <Star className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'kda':
-      return <Crosshair className={className} aria-hidden="true" />;
+      return <Crosshair className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'kp':
-      return <Percent className={className} aria-hidden="true" />;
+      return <Percent className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'gold':
-      return <Coins className={className} aria-hidden="true" />;
+      return <Coins className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'damage':
-      return <Flame className={className} aria-hidden="true" />;
+      return <Flame className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'tank':
-      return <Shield className={className} aria-hidden="true" />;
+      return <Shield className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'turret':
-      return <Castle className={className} aria-hidden="true" />;
+      return <Castle className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
   }
 }
 
@@ -184,6 +197,10 @@ export function RosterView({
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | LaneRole>('all');
   const [pickerTier, setPickerTier] = useState<TierKey | null>(null);
+  const [featuredPickerOpen, setFeaturedPickerOpen] = useState(false);
+  const [featuredScope, setFeaturedScope] = useState<'pool' | 'all'>('pool');
+  const [featuredSearch, setFeaturedSearch] = useState('');
+  const [featuredRoleFilter, setFeaturedRoleFilter] = useState<'all' | LaneRole>('all');
   const [dragChamp, setDragChamp] = useState<{ id: string; fromTier: TierKey } | null>(null);
   const [dropTier, setDropTier] = useState<TierKey | null>(null);
   const [profileTab, setProfileTab] = useState<'tiers' | 'stats'>('tiers');
@@ -225,6 +242,27 @@ export function RosterView({
   }, [formerPlayers, matches]);
 
   const activeStats = activePlayer ? playerStatsMap[activePlayer.id] || null : null;
+
+  const activeBestChampion = useMemo(() => {
+    if (!activePlayer) return null;
+    const champStats = computePlayerChampionStats(activePlayer.id, matches);
+    const entries = Object.entries(champStats)
+      .map(([cid, stat]) => ({ champion: getChampion(cid), stat }))
+      .filter(
+        (x): x is { champion: NonNullable<ReturnType<typeof getChampion>>; stat: typeof x.stat } =>
+          Boolean(x.champion)
+      );
+    if (entries.length === 0) return null;
+    const withMin2 = entries.filter((x) => x.stat.games >= 2);
+    const pool = withMin2.length > 0 ? withMin2 : entries;
+    pool.sort(
+      (a, b) =>
+        b.stat.winRate - a.stat.winRate ||
+        b.stat.games - a.stat.games ||
+        b.stat.kda - a.stat.kda
+    );
+    return pool[0];
+  }, [activePlayer, matches]);
 
   const assignedIds = useMemo(() => {
     if (!activePlayer) return new Set<string>();
@@ -285,6 +323,40 @@ export function RosterView({
     const to = TIER_ORDER[idx + dir];
     if (!to) return;
     addChampToTier(champId, to);
+  };
+
+  const openFeaturedPicker = () => {
+    if (!canEditActive || !activePlayer) return;
+    setFeaturedSearch('');
+    setFeaturedRoleFilter('all');
+    setFeaturedScope(assignedIds.size >= MAX_FEATURED_CHAMPIONS ? 'pool' : 'all');
+    setFeaturedPickerOpen(true);
+  };
+
+  const toggleFeaturedChamp = (champId: string) => {
+    if (!canEditActive || !activePlayer) return;
+    const current = normalizeFeaturedChampions(activePlayer.featured);
+    let next: string[];
+    if (current.includes(champId)) {
+      next = current.filter((id) => id !== champId);
+    } else {
+      if (current.length >= MAX_FEATURED_CHAMPIONS) return;
+      next = [...current, champId];
+    }
+    onUpdatePlayer({
+      ...activePlayer,
+      featured: next,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const resetFeaturedChamps = () => {
+    if (!canEditActive || !activePlayer) return;
+    onUpdatePlayer({
+      ...activePlayer,
+      featured: [],
+      updatedAt: new Date().toISOString(),
+    });
   };
 
   const handleDropOnTier = (targetTier: TierKey) => {
@@ -779,110 +851,192 @@ export function RosterView({
 
         {profileTab === 'stats' && activeStats ? (
           <section className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-3 border border-[#262A30] rounded-[2px] overflow-hidden bg-[#15181C] divide-x divide-y divide-[#1E2227]">
+            <div className="grid grid-cols-2 lg:grid-cols-5 border border-[#262A30] rounded-[2px] overflow-hidden bg-[#15181C] divide-x divide-y divide-[#1E2227]">
               {(
                 [
                   {
                     kind: 'games' as StatIconKind,
-                    label: 'Количество игр',
+                    label: 'Игры',
                     value: String(activeStats.games),
-                    sub:
-                      activeStats.games > 0
-                        ? `${activeStats.wins}W / ${activeStats.losses}L ${activeStats.winRate}%`
-                        : 'Нет матчей',
                     accent: 'text-[#ECEFF2]',
-                    iconBox: 'bg-[#1D2127] border-[#2E343D] text-[#D4D8DD]',
+                    hex: '#D4D8DD',
+                    iconBox: 'bg-[#1D2127] border-[#343B46] text-[#ECEFF2]',
                   },
                   {
                     kind: 'medals' as StatIconKind,
-                    label: 'Медалей MVP/SVP',
+                    label: 'MVP / SVP',
                     value: `${activeStats.mvpCount}/${activeStats.svpCount}`,
-                    sub: 'MVP / SVP',
                     accent: 'text-amber-300',
-                    iconBox: 'bg-amber-500/12 border-amber-400/35 text-amber-300',
+                    hex: '#FCD34D',
+                    iconBox: 'bg-amber-500/12 border-amber-400/40 text-amber-300',
                   },
                   {
                     kind: 'grades' as StatIconKind,
-                    label: 'Оценок S/A',
+                    label: 'Оценки S / A',
                     value: `${activeStats.sGradeCount}/${activeStats.aGradeCount}`,
-                    sub: 'S / A',
                     accent: 'text-orange-300',
-                    iconBox: 'bg-orange-500/12 border-orange-400/35 text-orange-300',
+                    hex: '#FDBA74',
+                    iconBox: 'bg-orange-500/12 border-orange-400/40 text-orange-300',
                   },
                   {
                     kind: 'kda' as StatIconKind,
                     label: 'KDA',
                     value: activeStats.games === 0 ? '0' : activeStats.kda.toFixed(2),
-                    sub: `${activeStats.avgKills}/${activeStats.avgDeaths}/${activeStats.avgAssists}`,
                     accent: 'text-[#C6F02B]',
-                    iconBox: 'bg-[#C6F02B]/12 border-[#C6F02B]/40 text-[#C6F02B]',
+                    hex: '#C6F02B',
+                    iconBox: 'bg-[#C6F02B]/12 border-[#C6F02B]/45 text-[#C6F02B]',
                   },
                   {
                     kind: 'kp' as StatIconKind,
-                    label: 'Процент участий',
+                    label: 'Участие (KP)',
                     value: `${activeStats.killParticipation}%`,
-                    sub: 'от убийств команды',
                     accent: 'text-emerald-300',
-                    iconBox: 'bg-emerald-500/12 border-emerald-400/35 text-emerald-300',
+                    hex: '#6EE7B7',
+                    iconBox: 'bg-emerald-500/12 border-emerald-400/40 text-emerald-300',
                   },
                   {
                     kind: 'gold' as StatIconKind,
-                    label: 'Золото/мин',
+                    label: 'Золото / мин',
                     value: activeStats.avgGoldPerMin.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
-                    sub: 'в среднем',
                     accent: 'text-amber-200',
-                    iconBox: 'bg-amber-400/10 border-amber-300/30 text-amber-200',
+                    hex: '#FDE68A',
+                    iconBox: 'bg-amber-400/10 border-amber-300/35 text-amber-200',
                   },
                   {
                     kind: 'damage' as StatIconKind,
-                    label: 'Нанёс урон/мин',
+                    label: 'Урон / мин',
                     value: activeStats.avgDamagePerMin.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
-                    sub: 'в среднем',
-                    accent: 'text-[#ECEFF2]',
-                    iconBox: 'bg-rose-500/12 border-rose-400/35 text-rose-300',
+                    accent: 'text-rose-300',
+                    hex: '#FDA4AF',
+                    iconBox: 'bg-rose-500/12 border-rose-400/40 text-rose-300',
                   },
                   {
                     kind: 'tank' as StatIconKind,
-                    label: 'Принял урон/мин',
+                    label: 'Получено / мин',
                     value: activeStats.avgDamageTakenPerMin
                       .toLocaleString('ru-RU')
                       .replace(/\u00a0/g, ' '),
-                    sub: 'в среднем',
-                    accent: 'text-[#D4D8DD]',
-                    iconBox: 'bg-sky-500/12 border-sky-400/35 text-sky-300',
+                    accent: 'text-sky-300',
+                    hex: '#7DD3FC',
+                    iconBox: 'bg-sky-500/12 border-sky-400/40 text-sky-300',
                   },
                   {
                     kind: 'turret' as StatIconKind,
-                    label: 'Урон башням за игру',
+                    label: 'Башням / игру',
                     value: activeStats.avgTurretDamage.toLocaleString('ru-RU').replace(/\u00a0/g, ' '),
-                    sub: 'в среднем',
-                    accent: 'text-[#D4D8DD]',
-                    iconBox: 'bg-violet-500/12 border-violet-400/35 text-violet-300',
+                    accent: 'text-violet-300',
+                    hex: '#C4B5FD',
+                    iconBox: 'bg-violet-500/12 border-violet-400/40 text-violet-300',
                   },
                 ]
-              ).map((card, idx) => (
+              ).map((card) => (
                 <div
                   key={card.label}
-                  className={`p-4 sm:p-5 space-y-2.5 ${idx === 8 ? 'col-span-2 sm:col-span-1' : ''}`}
+                  className="relative overflow-hidden flex items-center gap-2.5 sm:gap-3 px-3 py-2.5 sm:px-3.5 sm:py-3 bg-[#15181C]"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 inset-x-0 h-[1px] opacity-45"
+                    style={{
+                      background: `linear-gradient(90deg, transparent 0%, ${card.hex} 50%, transparent 100%)`,
+                    }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -bottom-3 -right-2 opacity-[0.035]"
+                    style={{ color: card.hex }}
+                  >
+                    <StatIcon kind={card.kind} className="w-14 h-14 sm:w-16 sm:h-16" strokeWidth={1.25} />
+                  </div>
+                  <div
+                    className={`relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-[2px] border inline-flex items-center justify-center shrink-0 ${card.iconBox}`}
+                    style={{ boxShadow: `0 0 18px ${card.hex}16` }}
+                  >
                     <span
-                      className={`w-7 h-7 rounded-[2px] border inline-flex items-center justify-center shrink-0 ${card.iconBox}`}
+                      aria-hidden="true"
+                      className="absolute top-0 left-0 w-1.5 h-[2px]"
+                      style={{ backgroundColor: card.hex }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 right-0 w-1.5 h-[2px]"
+                      style={{ backgroundColor: card.hex }}
+                    />
+                    <StatIcon kind={card.kind} className="w-5 h-5" strokeWidth={1.85} />
+                  </div>
+                  <div className="relative z-10 flex-1 min-w-0 flex flex-col items-center justify-center text-center">
+                    <div
+                      className={`font-mono text-xl sm:text-2xl font-bold tabular-nums leading-none tracking-tight ${card.accent}`}
                     >
-                      <StatIcon kind={card.kind} className="w-4 h-4" />
-                    </span>
-                    <div className="text-[10px] font-mono uppercase tracking-[0.05em] text-[#8E95A0] leading-tight">
+                      {card.value}
+                    </div>
+                    <div className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.05em] text-[#8E95A0] leading-tight mt-1">
                       {card.label}
                     </div>
                   </div>
-                  <div
-                    className={`font-mono text-2xl sm:text-3xl font-bold tabular-nums leading-none ${card.accent}`}
-                  >
-                    {card.value}
-                  </div>
-                  <div className="text-[10px] font-mono text-[#5F6670]">{card.sub}</div>
                 </div>
               ))}
+
+              {/* 10th symmetrical card: Best Champion */}
+              <div
+                title={
+                  activeBestChampion
+                    ? `${activeBestChampion.champion.name} ${activeBestChampion.stat.wins}W/${activeBestChampion.stat.losses}L ${activeBestChampion.stat.winRate}% KDA ${activeBestChampion.stat.kda.toFixed(2)}`
+                    : undefined
+                }
+                className="relative overflow-hidden flex items-center gap-2.5 sm:gap-3 px-3 py-2.5 sm:px-3.5 sm:py-3 bg-[#15181C]"
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 inset-x-0 h-[1px] opacity-50"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, transparent 0%, #C6F02B 50%, transparent 100%)',
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-3 -right-2 opacity-[0.04] text-[#C6F02B]"
+                >
+                  <Trophy className="w-14 h-14 sm:w-16 sm:h-16" strokeWidth={1.25} />
+                </div>
+                <div
+                  className="relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-[2px] border border-[#C6F02B]/45 bg-[#C6F02B]/12 text-[#C6F02B] inline-flex items-center justify-center shrink-0"
+                  style={{ boxShadow: '0 0 18px #C6F02B18' }}
+                >
+                  {activeBestChampion ? (
+                    <ChampionBadge
+                      champion={activeBestChampion.champion}
+                      size="full"
+                      className="border-0"
+                    />
+                  ) : (
+                    <Trophy className="w-5 h-5" strokeWidth={1.85} aria-hidden="true" />
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 left-0 w-1.5 h-[2px] bg-[#C6F02B] z-10"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-0 right-0 w-1.5 h-[2px] bg-[#C6F02B] z-10"
+                  />
+                </div>
+                <div className="relative z-10 flex-1 min-w-0 flex flex-col items-center justify-center text-center">
+                  <div
+                    className={`leading-tight max-w-full ${
+                      activeBestChampion
+                        ? 'font-display text-base sm:text-lg font-bold text-[#ECEFF2] truncate'
+                        : 'font-mono text-xl sm:text-2xl font-bold text-[#5F6670]'
+                    }`}
+                  >
+                    {activeBestChampion ? activeBestChampion.champion.name : '—'}
+                  </div>
+                  <div className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.05em] text-[#8E95A0] leading-tight mt-1">
+                    Лучший герой
+                  </div>
+                </div>
+              </div>
             </div>
 
             {activeStats.games === 0 && (
@@ -892,8 +1046,98 @@ export function RosterView({
             )}
           </section>
         ) : (
-          /* Horizontal Pool: Уверенно -> Стабильно -> Ситуативно */
-          <section className="rounded-[2px] border border-[#262A30] overflow-hidden bg-[#15181C] divide-y divide-[#1E2227]">
+          <div className="space-y-3">
+            {/* Top-5 Best Heroes Preview Bar */}
+            {(() => {
+              const customFeatured = normalizeFeaturedChampions(activePlayer.featured);
+              return (
+                <section className="w-full max-w-full rounded-[2px] border border-[#262A30] bg-[#15181C] p-3 sm:px-4 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 min-w-0 sm:contents">
+                    <div className="min-w-0 sm:shrink-0 sm:order-1">
+                      <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E95A0] whitespace-nowrap">
+                        <Star className="w-3 h-3 text-[#C6F02B] shrink-0" />
+                        <span>Топ-5</span>
+                      </div>
+                      <div className="text-[10px] font-mono text-[#5F6670] tabular-nums mt-0.5">
+                        {customFeatured.length} / {MAX_FEATURED_CHAMPIONS}
+                      </div>
+                    </div>
+
+                    {canEditActive && (
+                      <div className="flex items-center gap-1.5 shrink-0 sm:order-3">
+                        {customFeatured.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={resetFeaturedChamps}
+                            className="h-7 px-2 text-[10px] font-mono uppercase tracking-[0.06em] text-[#8E95A0] hover:text-[#ECEFF2] border border-[#262A30] hover:border-[#3A404A] bg-[#111315] rounded-[2px] transition-colors"
+                          >
+                            Сброс
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={openFeaturedPicker}
+                          className="h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#ECEFF2] hover:text-[#C6F02B] border border-[#2E333B] hover:border-[#C6F02B] bg-[#111315] rounded-[2px] transition-colors"
+                        >
+                          <Star className="w-3 h-3" />
+                          <span>Выбрать</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-2 w-full sm:w-auto sm:flex sm:items-center sm:gap-1.5 sm:order-2 sm:mr-auto sm:ml-2 pt-1 sm:pt-0">
+                    {Array.from({ length: MAX_FEATURED_CHAMPIONS }).map((_, slotIdx) => {
+                      const champId = customFeatured[slotIdx];
+                      const champ = champId ? getChampion(champId) : undefined;
+                      if (champ && champId) {
+                        return (
+                          <div
+                            key={`${champId}-${slotIdx}`}
+                            className="relative group w-full aspect-square max-w-[44px] mx-auto sm:mx-0 sm:w-9 sm:h-9"
+                          >
+                            <ChampionBadge
+                              champion={champ}
+                              size="full"
+                              className="border-[#C6F02B]/55"
+                            />
+                            {canEditActive && (
+                              <button
+                                type="button"
+                                onClick={() => toggleFeaturedChamp(champId)}
+                                aria-label={`Убрать ${champ.name} из топ-5`}
+                                className="absolute -top-1.5 -right-1.5 z-20 w-4 h-4 rounded-[2px] bg-[#111315] border border-[#3A404A] hover:border-rose-400 text-[#8E95A0] hover:text-rose-400 inline-flex items-center justify-center transition-colors"
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      }
+                      return canEditActive ? (
+                        <button
+                          key={`empty-${slotIdx}`}
+                          type="button"
+                          onClick={openFeaturedPicker}
+                          aria-label="Выбрать героя в топ-5"
+                          className="w-full aspect-square max-w-[44px] mx-auto sm:mx-0 sm:w-9 sm:h-9 rounded-[2px] border border-dashed border-[#323740] hover:border-[#C6F02B] bg-[#111315] text-[#5F6670] hover:text-[#C6F02B] inline-flex items-center justify-center transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <div
+                          key={`empty-${slotIdx}`}
+                          className="w-full aspect-square max-w-[44px] mx-auto sm:mx-0 sm:w-9 sm:h-9 rounded-[2px] border border-dashed border-[#262A30] bg-[#111315]/60"
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })()}
+
+            {/* Horizontal Pool: Уверенно -> Стабильно -> Ситуативно */}
+            <section className="rounded-[2px] border border-[#262A30] overflow-hidden bg-[#15181C] divide-y divide-[#1E2227]">
             {TIER_ORDER.map((tier) => {
               const meta = TIER_META[tier];
               const list = activePlayer.tiers[tier];
@@ -1003,8 +1247,294 @@ export function RosterView({
                 </div>
               );
             })}
-          </section>
+            </section>
+          </div>
         )}
+
+        {/* Top-5 Featured Preview Picker Modal */}
+        {canEditActive && featuredPickerOpen &&
+          createPortal(
+            (() => {
+              const selectedIds = normalizeFeaturedChampions(activePlayer.featured);
+              const q = featuredSearch.trim().toLowerCase();
+              const poolIdsOrdered = [
+                ...activePlayer.tiers.confident,
+                ...activePlayer.tiers.stable,
+                ...activePlayer.tiers.situational,
+              ];
+              const poolIdSet = new Set(poolIdsOrdered);
+              const baseList =
+                featuredScope === 'pool'
+                  ? poolIdsOrdered
+                      .map((id) => getChampion(id))
+                      .filter((c): c is NonNullable<typeof c> => Boolean(c))
+                  : CHAMPIONS;
+              const catalog = baseList.filter((c) => {
+                if (featuredRoleFilter !== 'all' && !c.roles.includes(featuredRoleFilter)) {
+                  return false;
+                }
+                if (
+                  q &&
+                  !c.name.toLowerCase().includes(q) &&
+                  !c.nameEn.toLowerCase().includes(q)
+                ) {
+                  return false;
+                }
+                return true;
+              });
+
+              return (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Выбор 5 лучших героев"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setFeaturedPickerOpen(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setFeaturedPickerOpen(false);
+                    }
+                  }}
+                  className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 bg-black/80"
+                >
+                  <div className="w-full max-w-4xl bg-[#15181C] border border-[#2E333B] rounded-[2px] flex flex-col max-h-[88dvh] sm:max-h-[84vh] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+                    <div className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-[#262A30] bg-[#131619] shrink-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Star className="w-4 h-4 text-[#C6F02B] shrink-0" />
+                        <span className="font-display text-sm font-bold uppercase tracking-[0.06em] text-[#ECEFF2] truncate">
+                          Топ-5
+                        </span>
+                        <span className="text-xs font-mono text-[#8E95A0] tabular-nums shrink-0">
+                          {selectedIds.length} / {MAX_FEATURED_CHAMPIONS}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFeaturedPickerOpen(false)}
+                        aria-label="Закрыть"
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-[2px] text-[#8E95A0] hover:text-[#ECEFF2] hover:bg-[#1A1D21] transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Selected 5 slots preview */}
+                    <div className="px-3 sm:px-5 py-2.5 border-b border-[#262A30] bg-[#14171B] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
+                      <div className="grid grid-cols-5 gap-2 w-full sm:w-auto sm:flex sm:items-center sm:gap-1.5 pt-1 sm:pt-0">
+                        {Array.from({ length: MAX_FEATURED_CHAMPIONS }).map((_, i) => {
+                          const cid = selectedIds[i];
+                          const champ = cid ? getChampion(cid) : undefined;
+                          if (champ && cid) {
+                            return (
+                              <button
+                                key={`sel-${cid}`}
+                                type="button"
+                                onClick={() => toggleFeaturedChamp(cid)}
+                                title={`Убрать ${champ.name}`}
+                                className="relative group w-full aspect-square max-w-[44px] mx-auto sm:mx-0 sm:w-9 sm:h-9"
+                              >
+                                <ChampionBadge
+                                  champion={champ}
+                                  size="full"
+                                  className="border-[#C6F02B]/70"
+                                />
+                                <span className="absolute -top-1 -left-1 z-10 w-3.5 h-3.5 rounded-[2px] bg-[#C6F02B] text-[#111315] text-[9px] font-mono font-bold inline-flex items-center justify-center leading-none">
+                                  {i + 1}
+                                </span>
+                              </button>
+                            );
+                          }
+                          return (
+                            <div
+                              key={`sel-empty-${i}`}
+                              className="w-full aspect-square max-w-[44px] mx-auto sm:mx-0 sm:w-9 sm:h-9 rounded-[2px] border border-dashed border-[#323740] bg-[#111315] text-[10px] font-mono text-[#5F6670] inline-flex items-center justify-center"
+                            >
+                              {i + 1}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:flex sm:items-center w-full sm:w-auto border border-[#262A30] bg-[#111315] rounded-[2px] divide-x divide-[#262A30]">
+                        <button
+                          type="button"
+                          onClick={() => setFeaturedScope('pool')}
+                          className={`h-7 px-2.5 text-[10px] font-mono uppercase tracking-[0.06em] whitespace-nowrap transition-colors ${
+                            featuredScope === 'pool'
+                              ? 'bg-[#C6F02B]/15 text-[#C6F02B] font-bold'
+                              : 'text-[#6F7782] hover:text-[#ECEFF2]'
+                          }`}
+                        >
+                          Из пула ({poolIdSet.size})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFeaturedScope('all')}
+                          className={`h-7 px-2.5 text-[10px] font-mono uppercase tracking-[0.06em] whitespace-nowrap transition-colors ${
+                            featuredScope === 'all'
+                              ? 'bg-[#C6F02B]/15 text-[#C6F02B] font-bold'
+                              : 'text-[#6F7782] hover:text-[#ECEFF2]'
+                          }`}
+                        >
+                          Все герои
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="px-3 sm:px-5 py-2.5 space-y-2 border-b border-[#262A30] bg-[#14171B] shrink-0">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#5F6670] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={featuredSearch}
+                          onChange={(e) => setFeaturedSearch(e.target.value)}
+                          placeholder="Поиск героя..."
+                          className="w-full h-8 pl-8 pr-8 bg-[#111315] border border-[#262A30] focus:border-[#C6F02B] rounded-[2px] text-xs text-[#ECEFF2] placeholder:text-[#5F6670] outline-none"
+                        />
+                        {featuredSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setFeaturedSearch('')}
+                            aria-label="Очистить поиск"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#5F6670] hover:text-[#ECEFF2]"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setFeaturedRoleFilter('all')}
+                          className={`h-7 px-2.5 text-[10px] font-mono uppercase tracking-[0.06em] rounded-[2px] border shrink-0 transition-colors ${
+                            featuredRoleFilter === 'all'
+                              ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#C6F02B] font-bold'
+                              : 'bg-[#111315] border-[#262A30] text-[#8E95A0] hover:text-[#ECEFF2]'
+                          }`}
+                        >
+                          Все
+                        </button>
+                        {LANE_ORDER.map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setFeaturedRoleFilter(r)}
+                            className={`h-7 px-2.5 inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.06em] rounded-[2px] border shrink-0 transition-colors ${
+                              featuredRoleFilter === r
+                                ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#C6F02B] font-bold'
+                                : 'bg-[#111315] border-[#262A30] text-[#8E95A0] hover:text-[#ECEFF2]'
+                            }`}
+                          >
+                            <RoleIcon role={r} className="w-3 h-3" />
+                            <span>{ROLE_SHORT[r]}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-[#111315]">
+                      {catalog.length === 0 ? (
+                        <div className="py-10 text-center space-y-2.5">
+                          <p className="text-xs text-[#8E95A0]">
+                            {featuredScope === 'pool' && poolIdSet.size === 0
+                              ? 'В пуле пока нет героев — переключитесь на «Все герои».'
+                              : 'Герои не найдены.'}
+                          </p>
+                          {featuredScope === 'pool' && poolIdSet.size === 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setFeaturedScope('all')}
+                              className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-[0.05em] text-[#ECEFF2] bg-[#1A1D21] border border-[#2E333B] hover:border-[#464D58] rounded-[2px]"
+                            >
+                              Показать всех героев
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-4 sm:grid-cols-7 md:grid-cols-8 lg:grid-cols-10 gap-1.5">
+                          {catalog.map((champ) => {
+                            const selIdx = selectedIds.indexOf(champ.id);
+                            const isSelected = selIdx >= 0;
+                            const isFull = !isSelected && selectedIds.length >= MAX_FEATURED_CHAMPIONS;
+                            const poolTier = TIER_ORDER.find((t) =>
+                              activePlayer.tiers[t].includes(champ.id)
+                            );
+                            return (
+                              <button
+                                key={champ.id}
+                                type="button"
+                                disabled={isFull}
+                                onClick={() => toggleFeaturedChamp(champ.id)}
+                                title={`${champ.name} (${champ.nameEn})`}
+                                className={`relative flex flex-col items-center gap-1 p-1.5 rounded-[2px] border text-center transition-colors ${
+                                  isSelected
+                                    ? 'bg-[#C6F02B]/15 border-[#C6F02B] text-[#ECEFF2]'
+                                    : isFull
+                                      ? 'opacity-35 bg-[#15181C] border-[#1E2227] text-[#6F7782] cursor-not-allowed'
+                                      : 'bg-[#15181C] border-[#262A30] text-[#ECEFF2] hover:border-[#464D58] hover:bg-[#1A1D21]'
+                                }`}
+                              >
+                                {isSelected && (
+                                  <span className="absolute top-0.5 right-0.5 z-10 w-4 h-4 rounded-[2px] bg-[#C6F02B] text-[#111315] text-[9px] font-mono font-bold inline-flex items-center justify-center leading-none">
+                                    {selIdx + 1}
+                                  </span>
+                                )}
+                                {!isSelected && poolTier && (
+                                  <span
+                                    className="absolute top-0.5 right-0.5 z-10 px-1 py-[1px] text-[8px] font-mono font-bold leading-none rounded-[2px] border border-[#2E333B]"
+                                    style={{
+                                      backgroundColor: '#111315',
+                                      color: TIER_META[poolTier].color,
+                                    }}
+                                  >
+                                    {TIER_META[poolTier].short}
+                                  </span>
+                                )}
+                                <ChampionBadge champion={champ} size="xs" muted={isFull} />
+                                <span className="text-[10px] leading-tight font-medium truncate max-w-full">
+                                  {champ.name}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 px-3 sm:px-5 py-2.5 border-t border-[#262A30] bg-[#131619] shrink-0">
+                      <div className="text-xs font-mono text-[#8E95A0] tabular-nums">
+                        Выбрано:{' '}
+                        <span className="text-[#ECEFF2] font-semibold">{selectedIds.length}</span> /{' '}
+                        {MAX_FEATURED_CHAMPIONS}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {selectedIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={resetFeaturedChamps}
+                            className="h-8 px-3 text-[11px] font-mono uppercase tracking-[0.06em] text-[#8E95A0] hover:text-[#ECEFF2] bg-[#111315] border border-[#262A30] hover:border-[#3A404A] rounded-[2px] transition-colors"
+                          >
+                            Сбросить
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setFeaturedPickerOpen(false)}
+                          className="h-8 px-4 text-xs font-mono font-bold uppercase tracking-[0.06em] bg-[#C6F02B] hover:bg-[#D4F750] text-[#111315] rounded-[2px] transition-colors"
+                        >
+                          Готово
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })(),
+            document.body
+          )}
 
         {/* Champion Picker Modal — compact grid anchored cleanly to viewport */}
         {canEditActive && pickerTier &&
@@ -1435,10 +1965,10 @@ export function RosterView({
         </div>
 
         <div className="border border-[#262A30] bg-[#15181C] rounded-[2px] divide-y divide-[#1E2227]">
-          <div className="hidden sm:grid sm:grid-cols-[1fr_7.5rem_8.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
+          <div className="hidden sm:grid sm:grid-cols-[1fr_7rem_10.75rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
             <span>Игрок / Роль</span>
             <span className="text-right">KDA / Игры</span>
-            <span className="text-right">Уверенно</span>
+            <span className="text-right">Топ-5</span>
             <span />
           </div>
 
@@ -1616,7 +2146,9 @@ function RosterRow({
   isMine: boolean;
   onOpen: () => void;
 }) {
-  const sHeroes = player.tiers.confident.map(getChampion).filter(Boolean).slice(0, 4);
+  const sHeroes = getPlayerPreviewChampions(player, MAX_FEATURED_CHAMPIONS)
+    .map(getChampion)
+    .filter(Boolean);
   const roleColor = ROLE_FRAME_COLORS[player.role] || ROLE_FRAME_COLORS.sub;
   const hasGames = Boolean(stats && stats.games > 0);
   const totalHeroes = TIER_ORDER.reduce((acc, t) => acc + player.tiers[t].length, 0);
@@ -1624,7 +2156,7 @@ function RosterRow({
   return (
     <button
       onClick={onOpen}
-      className={`group w-full grid grid-cols-[1fr_auto_1rem] sm:grid-cols-[1fr_7.5rem_8.5rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3 text-left transition-colors ${
+      className={`group w-full grid grid-cols-[1fr_auto_1rem] sm:grid-cols-[1fr_7rem_10.75rem_1.5rem] items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3 text-left transition-colors ${
         isMine ? 'bg-[#C6F02B]/[0.04] hover:bg-[#C6F02B]/[0.08]' : 'hover:bg-[#1A1D21]'
       }`}
     >
