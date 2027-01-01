@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp, { type OverlayOptions } from 'sharp';
 import { CHAMPIONS } from './src/data/champions.ts';
-import type { Champion, TierKey, TierListMap } from './src/types.ts';
+import { TIER_META, TIER_ORDER, type Champion, type TierKey, type TierListMap } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,14 +15,10 @@ const PENGU_PATH = path.join(PUBLIC_DIR, 'assets/aistudio/pengu_cutout.png');
 
 const CHAMP_BY_ID = new Map<string, Champion>(CHAMPIONS.map((c) => [c.id, c]));
 
-const TIER_ORDER: TierKey[] = ['S', 'A', 'B', 'C', 'D'];
-
 const TIER_STYLE: Record<TierKey, { color: string; bgFill: string; bgOpacity: string; bar: string }> = {
-  S: { color: '#FB923C', bgFill: '#F97316', bgOpacity: '0.14', bar: '#FB923C' },
-  A: { color: '#FDE047', bgFill: '#EAB308', bgOpacity: '0.12', bar: '#FDE047' },
-  B: { color: '#4ADE80', bgFill: '#22C55E', bgOpacity: '0.12', bar: '#4ADE80' },
-  C: { color: '#60A5FA', bgFill: '#3B82F6', bgOpacity: '0.12', bar: '#60A5FA' },
-  D: { color: '#F87171', bgFill: '#EF4444', bgOpacity: '0.12', bar: '#F87171' },
+  confident: { color: '#4ADE80', bgFill: '#22C55E', bgOpacity: '0.14', bar: '#4ADE80' },
+  stable: { color: '#FDE047', bgFill: '#EAB308', bgOpacity: '0.12', bar: '#FDE047' },
+  situational: { color: '#60A5FA', bgFill: '#3B82F6', bgOpacity: '0.12', bar: '#60A5FA' },
 };
 
 const ROLE_FRAME_COLOR: Record<string, string> = {
@@ -273,20 +269,20 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
   const HEADER_BODY_H = 112;
   const HEADER_H = TOP_BAR_H + HEADER_BODY_H;
   const GAP_AFTER_HEADER = 16;
-  const BADGE_W = 86;
+  const BADGE_W = 172;
   const ROW_PAD_X = 16;
-  const ROW_PAD_Y = 14;
-  const COLS = 9;
-  const TILE_W = 88;
+  const ROW_PAD_Y = 16;
+  const COLS = 8;
+  const TILE_W = 92;
   const TILE_GAP = 10;
-  const PORTRAIT_SZ = 88;
-  const TILE_H = 88;
+  const PORTRAIT_SZ = 92;
+  const TILE_H = 92;
   const FOOTER_H = 48;
 
   const rowLayouts = TIER_ORDER.map((tier) => {
     const ids = input.tiers[tier] || [];
     const lines = Math.max(1, Math.ceil(ids.length / COLS));
-    const rowH = Math.max(116, ROW_PAD_Y * 2 + lines * TILE_H + (lines - 1) * TILE_GAP);
+    const rowH = Math.max(128, ROW_PAD_Y * 2 + lines * TILE_H + (lines - 1) * TILE_GAP);
     return { tier, ids, lines, rowH };
   });
 
@@ -305,7 +301,7 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
     <rect x="${PAD + 18}" y="${PAD + 16}" width="6" height="6" fill="#C6F02B"/>
     ${cornerTicksSvg(PAD, PAD, INNER_W, HEADER_H, 14)}
 
-    <!-- Tier table container -->
+    <!-- Pool table container -->
     <rect x="${PAD}" y="${tableY}" width="${INNER_W}" height="${tiersTotalH}" rx="2" fill="#15181C" stroke="#262A30" stroke-width="1"/>
   `;
 
@@ -342,7 +338,7 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
   // Top bar metadata
   const totalCount = TIER_ORDER.reduce((sum, t) => sum + (input.tiers[t]?.length || 0), 0);
   const topLeftImg = await renderTextImage({
-    text: 'IRON MANTIS  /  ТИР-ЛИСТ ИГРОКА',
+    text: 'IRON MANTIS  /  ПУЛ ИГРОКА',
     color: '#8E95A0',
     bold: true,
     fontSizePx: 13,
@@ -412,14 +408,14 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
     const rowY = rowTopYs[rIdx];
     const st = TIER_STYLE[rl.tier];
 
-    const tierLetter = await renderTextImage({
-      text: rl.tier,
+    const poolLabel = await renderTextImage({
+      text: TIER_META[rl.tier].label,
       color: st.color,
       bold: true,
-      fontSizePx: 40,
+      fontSizePx: 21,
     });
     const tierCount = await renderTextImage({
-      text: String(rl.ids.length),
+      text: `${rl.ids.length} шт`,
       color: '#8E95A0',
       bold: false,
       fontSizePx: 14,
@@ -427,14 +423,14 @@ export async function renderTierListPng(input: TierListCardInput): Promise<Buffe
     const centerBadgeY = rowY + Math.round(rl.rowH / 2);
     composites.push(
       {
-        input: tierLetter.input,
-        left: PAD + Math.round((BADGE_W - tierLetter.width) / 2),
-        top: centerBadgeY - 28,
+        input: poolLabel.input,
+        left: PAD + Math.round((BADGE_W - poolLabel.width) / 2),
+        top: centerBadgeY - 22,
       },
       {
         input: tierCount.input,
         left: PAD + Math.round((BADGE_W - tierCount.width) / 2),
-        top: centerBadgeY + 18,
+        top: centerBadgeY + 12,
       }
     );
 

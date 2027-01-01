@@ -1,6 +1,6 @@
 {
   "name": "Iron Mantis",
-  "description": "Тактический портал киберспортивной команды Iron Mantis: следующий матч, состав с тир-листами игроков, конструктор драфта и интерактивная мини-карта.",
+  "description": "Тактический портал киберспортивной команды Iron Mantis: следующий матч, состав с пулами героев игроков, конструктор драфта и интерактивная мини-карта.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

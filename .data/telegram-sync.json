@@ -1,1 +1,455 @@
-{"lastUpdateId":677946121,"playerLinks":{"tg_e3e1484c60ad":{"tgUserKey":"tg_e3e1484c60ad","playerId":"vers1ya","nickname":"vers1ya","role":"top","tgName":"Nickolay Y.","tgUsername":"yeminnickolay","siteUid":"GMt0alUBrCUaPYOs8yJu8QWVyD32","updatedAt":"2026-12-26T14:29:13.755Z"},"tg_80b5434c3631":{"tgUserKey":"tg_80b5434c3631","playerId":"levimtvshow","nickname":"LevimTVSHOW","role":"mid","tgName":"Lera L.","tgUsername":"v_a_l_e_r_i_am","updatedAt":"2026-12-26T12:05:14.875Z"},"tg_94356586bdd4":{"tgUserKey":"tg_94356586bdd4","playerId":"vhn","nickname":"Vhn","role":"jungle","tgName":"Vhn","tgUsername":"vhn1974","updatedAt":"2026-12-27T09:21:48.721Z"},"tg_b1884a3b71c9":{"tgUserKey":"tg_b1884a3b71c9","playerId":"utakejgigotroll","nickname":"u take jg i go troll","role":"jungle","tgName":"Smonex","tgUsername":"smonex","updatedAt":"2026-12-26T22:36:53.933Z"},"tg_0574addf3428":{"tgUserKey":"tg_0574addf3428","playerId":"skadi","nickname":"Skadi","role":"adc","tgName":"冬Skadi","tgUsername":"fhgthh","updatedAt":"2026-12-27T01:45:09.865Z"}},"lobbies":{"lobby_my2f2m4c_35q9":{"lobbyId":"lobby_my2f2m4c_35q9","messageId":3783,"baseHtml":"🔔 <b>Iron Mantis · Напоминание о матче</b>\n<b>Тест</b>\nСоперник: Тест\nФормат: BO3 · Любая сторона\nКогда: 26 декабря в 21:00 МСК\nМесто / код: Discord","status":"active","reactions":{"tg_80b5434c3631":{"id":"tg_80b5434c3631","displayName":"LevimTVSHOW","tgName":"Lera L.","role":"mid","playerId":"levimtvshow","response":"in","emoji":"✅","source":"button","updatedAt":"2026-12-25T16:45:43.745Z"},"tg_e3e1484c60ad":{"id":"tg_e3e1484c60ad","displayName":"vers1ya","tgName":"Nickolay Y.","role":"top","playerId":"vers1ya","response":"in","emoji":"✅","source":"button","updatedAt":"2026-12-25T23:28:06.699Z"}},"siteRsvps":{"GMt0alUBrCUaPYOs8yJu8QWVyD32":{"uid":"GMt0alUBrCUaPYOs8yJu8QWVyD32","displayName":"vers1ya","role":"top","response":"in","updatedAt":"2026-12-26T14:54:28.319Z"}},"updatedAt":"2026-12-26T14:54:28.319Z"},"lobby_my5rqsko_pva8":{"lobbyId":"lobby_my5rqsko_pva8","messageId":4450,"baseHtml":"🟢 <b>Iron Mantis · Новая игра</b>\n🏆 <b>Сбор</b>\n📅 Дата: 27 декабря 2026 г.\n⏰ Время МСК: 13:40","status":"active","reactions":{},"siteRsvps":{},"updatedAt":"2026-12-27T11:32:48.022Z"}},"playerTiers":{"utakejgigotroll":{"S":["leesin","vi","xinzhao"],"A":["jarvaniv","hecarim","lillia"],"B":[],"C":[],"D":[],"updatedAt":"2026-12-26T22:38:51.103Z"},"vers1ya":{"S":["volibear","jayce","poppy","garen","malphite","rumble","skarner"],"A":["gnar","camille","shen","wukong","galio","renekton","ornn"],"B":["yone","drmundo","olaf","mordekaiser","sion","chogath","gragas"],"C":["sett","gwen","ksante"],"D":["akali","ambessa","aatrox","warwick","darius","jax","urgot"],"updatedAt":"2026-12-26T21:39:07.744Z"},"levimtvshow":{"S":["orianna","syndra"],"A":["akali","yone","twistedfate","viktor"],"B":["galio","ekko","lissandra","taliyah"],"C":["yasuo","zed","katarina"],"D":["fizz","kassadin"],"updatedAt":"2026-12-26T14:54:43.832Z"},"turbopudge2007":{"S":[],"A":[],"B":["yuumi"],"C":[],"D":[],"updatedAt":"2026-12-26T12:32:41.109Z"},"vhn":{"S":[],"A":[],"B":[],"C":[],"D":[],"updatedAt":"2026-12-27T11:23:03.710Z"}},"tgSessions":{"1269fea8fbb1f0e0d9e5d95dd7bb371707aef21a17bb88a1ec967c5088aff8b0":{"tgUserKey":"tg_e3e1484c60ad","updatedAt":"2026-12-25T23:28:06.699Z"},"c6f62da9d1c15a30eb55dc319a37257cc9e3c42307605ea7c6d0d7f9db387653":{"tgUserKey":"tg_e3e1484c60ad","updatedAt":"2026-12-26T14:29:12.091Z"},"f956f0cf94a6c6a5ed3a29e7dc0f835f8884ae37947e11816f6446aec78d7d3b":{"tgUserKey":"tg_e3e1484c60ad","updatedAt":"2026-12-26T14:29:13.755Z"}},"teamDrafts":{},"matches":{},"scheduleEvent":{"title":"Animal Party","category":"tournament","scheduledAt":"2027-01-15T16:00:00.000Z","opponent":"No Name","updatedAt":"2026-12-26T13:35:45.874Z"},"notifSubscribers":{"tg_e3e1484c60ad":{"chatId":5419316737,"enabled":true,"updatedAt":"2026-12-26T12:39:18.713Z"},"tg_80b5434c3631":{"chatId":404573493,"enabled":true,"updatedAt":"2026-12-26T12:40:15.166Z"}}}
+{
+  "lastUpdateId": 677947975,
+  "roster": [
+    {
+      "id": "vers1ya",
+      "nickname": "vers1ya",
+      "role": "top",
+      "isSub": false,
+      "bio": "Капитан и топлейнер Iron Mantis. Предпочитает агрессивные дуэли, сплит-пуш и контроль верхней половины карты.",
+      "joinedAt": "2026-12-16",
+      "aliases": [
+        "vers1ya",
+        "versiya"
+      ]
+    },
+    {
+      "id": "vhn",
+      "nickname": "Vhn",
+      "role": "jungle",
+      "isSub": false,
+      "bio": "Лесник с упором на ранний темп, контр-джангл и точные тайминги на объектах реки.",
+      "joinedAt": "2026-12-18",
+      "aliases": [
+        "vhn"
+      ]
+    },
+    {
+      "id": "levimtvshow",
+      "nickname": "LevimTVSHOW",
+      "role": "mid",
+      "isSub": false,
+      "bio": "Плеймейкер центральной линии. Силён в роумах под дракона, командных файтах и контроле волны.",
+      "joinedAt": "2026-12-19",
+      "aliases": [
+        "levimtvshow",
+        "levimtv",
+        "levim"
+      ]
+    },
+    {
+      "id": "skadi",
+      "nickname": "Skadi",
+      "role": "adc",
+      "isSub": false,
+      "bio": "Основной керри команды. Стабильный фарм, чистое позиционирование и хладнокровие в лейт-гейм драках.",
+      "joinedAt": "2026-12-16",
+      "aliases": [
+        "skadi"
+      ]
+    },
+    {
+      "id": "turbopudge2007",
+      "nickname": "TurboPudge2007",
+      "role": "sup",
+      "isSub": false,
+      "isCaptain": true,
+      "bio": "Шотколлер и саппорт инициации. Отвечает за глубокий вижн красными вардами и входы в тимфайты.",
+      "joinedAt": "2026-12-16",
+      "aliases": [
+        "turbopudge2007",
+        "turbopudge",
+        "pudge"
+      ]
+    },
+    {
+      "id": "aphalin",
+      "nickname": "APHALIN",
+      "role": "jungle",
+      "isSub": true,
+      "joinedAt": "2026-12-28",
+      "aliases": [
+        "aphalin"
+      ]
+    },
+    {
+      "id": "brasl",
+      "nickname": "BrasL",
+      "role": "sub",
+      "isSub": true,
+      "bio": "Универсальный игрок запаса (флекс). Может закрыть топ, мид или лес при смене стратегии или в затяжной серии BO5.",
+      "aliases": [
+        "brasl"
+      ]
+    }
+  ],
+  "formerPlayers": [],
+  "playerLinks": {
+    "tg_e3e1484c60ad": {
+      "tgUserKey": "tg_e3e1484c60ad",
+      "playerId": "vers1ya",
+      "nickname": "vers1ya",
+      "role": "top",
+      "tgName": "Nickolay Y.",
+      "tgUsername": "yeminnickolay",
+      "siteUid": "GMt0alUBrCUaPYOs8yJu8QWVyD32",
+      "updatedAt": "2026-12-26T14:29:13.755Z"
+    },
+    "tg_80b5434c3631": {
+      "tgUserKey": "tg_80b5434c3631",
+      "playerId": "levimtvshow",
+      "nickname": "LevimTVSHOW",
+      "role": "mid",
+      "tgName": "Lera L.",
+      "tgUsername": "v_a_l_e_r_i_am",
+      "updatedAt": "2026-12-26T12:05:14.875Z"
+    },
+    "tg_94356586bdd4": {
+      "tgUserKey": "tg_94356586bdd4",
+      "playerId": "vhn",
+      "nickname": "Vhn",
+      "role": "jungle",
+      "tgName": "Vhn",
+      "tgUsername": "vhn1974",
+      "updatedAt": "2026-12-27T09:21:48.721Z"
+    },
+    "tg_0574addf3428": {
+      "tgUserKey": "tg_0574addf3428",
+      "playerId": "skadi",
+      "nickname": "Skadi",
+      "role": "adc",
+      "tgName": "冬Skadi",
+      "tgUsername": "fhgthh",
+      "updatedAt": "2026-12-27T01:45:09.865Z"
+    },
+    "tg_54ddb900f943": {
+      "tgUserKey": "tg_54ddb900f943",
+      "playerId": "aphalin",
+      "nickname": "APHALIN",
+      "role": "jungle",
+      "tgName": "ѧƿһѧʟıṅ ☧︎ A.",
+      "tgUsername": "aphalin",
+      "updatedAt": "2026-12-30T10:09:42.311Z"
+    }
+  },
+  "lobbies": {
+    "lobby_my2f2m4c_35q9": {
+      "lobbyId": "lobby_my2f2m4c_35q9",
+      "messageId": 3783,
+      "baseHtml": "🔔 <b>Iron Mantis · Напоминание о матче</b>\n<b>Тест</b>\nСоперник: Тест\nФормат: BO3 · Любая сторона\nКогда: 26 декабря в 21:00 МСК\nМесто / код: Discord",
+      "status": "active",
+      "reactions": {
+        "tg_80b5434c3631": {
+          "id": "tg_80b5434c3631",
+          "displayName": "LevimTVSHOW",
+          "tgName": "Lera L.",
+          "role": "mid",
+          "playerId": "levimtvshow",
+          "response": "in",
+          "emoji": "✅",
+          "source": "button",
+          "updatedAt": "2026-12-25T16:45:43.745Z"
+        },
+        "tg_e3e1484c60ad": {
+          "id": "tg_e3e1484c60ad",
+          "displayName": "vers1ya",
+          "tgName": "Nickolay Y.",
+          "role": "top",
+          "playerId": "vers1ya",
+          "response": "in",
+          "emoji": "✅",
+          "source": "button",
+          "updatedAt": "2026-12-25T23:28:06.699Z"
+        }
+      },
+      "siteRsvps": {
+        "GMt0alUBrCUaPYOs8yJu8QWVyD32": {
+          "uid": "GMt0alUBrCUaPYOs8yJu8QWVyD32",
+          "displayName": "vers1ya",
+          "role": "top",
+          "response": "in",
+          "updatedAt": "2026-12-26T14:54:28.319Z"
+        }
+      },
+      "updatedAt": "2026-12-26T14:54:28.319Z"
+    },
+    "lobby_my5rqsko_pva8": {
+      "lobbyId": "lobby_my5rqsko_pva8",
+      "messageId": 4450,
+      "baseHtml": "🟢 <b>Iron Mantis · Новая игра</b>\n🏆 <b>Сбор</b>\n📅 Дата: 27 декабря 2026 г.\n⏰ Время МСК: 13:40",
+      "status": "active",
+      "reactions": {},
+      "siteRsvps": {},
+      "updatedAt": "2026-12-27T11:32:48.022Z"
+    }
+  },
+  "tgSessions": {
+    "1269fea8fbb1f0e0d9e5d95dd7bb371707aef21a17bb88a1ec967c5088aff8b0": {
+      "tgUserKey": "tg_e3e1484c60ad",
+      "updatedAt": "2026-12-25T23:28:06.699Z"
+    },
+    "c6f62da9d1c15a30eb55dc319a37257cc9e3c42307605ea7c6d0d7f9db387653": {
+      "tgUserKey": "tg_e3e1484c60ad",
+      "updatedAt": "2026-12-26T14:29:12.091Z"
+    },
+    "f956f0cf94a6c6a5ed3a29e7dc0f835f8884ae37947e11816f6446aec78d7d3b": {
+      "tgUserKey": "tg_e3e1484c60ad",
+      "updatedAt": "2026-12-26T14:29:13.755Z"
+    },
+    "743c1672b8c5dfd1e43c997bc5422e3c4f67aa8f2692f52d3c675f81b06a4206": {
+      "tgUserKey": "tg_54ddb900f943",
+      "updatedAt": "2026-12-30T10:09:42.310Z"
+    },
+    "42a7e5aa2f7e84349809db70fa9f306d757b846e7c1f7f3a72c5d232b50db045": {
+      "tgUserKey": "tg_54ddb900f943",
+      "updatedAt": "2026-12-30T10:09:42.310Z"
+    }
+  },
+  "teamDrafts": {},
+  "matches": {},
+  "scheduleEvent": {
+    "title": "Animal Party",
+    "category": "tournament",
+    "scheduledAt": "2027-01-15T16:00:00.000Z",
+    "opponent": "No Name",
+    "updatedAt": "2026-12-26T13:35:45.874Z"
+  },
+  "notifSubscribers": {
+    "tg_e3e1484c60ad": {
+      "chatId": 5419316737,
+      "enabled": true,
+      "updatedAt": "2026-12-26T12:39:18.713Z"
+    },
+    "tg_80b5434c3631": {
+      "chatId": 404573493,
+      "enabled": true,
+      "updatedAt": "2026-12-26T12:40:15.166Z"
+    }
+  },
+  "playerPools": {
+    "vers1ya": {
+      "confident": [
+        "garen",
+        "malphite",
+        "rumble",
+        "skarner",
+        "volibear",
+        "jayce",
+        "poppy"
+      ],
+      "stable": [
+        "gnar",
+        "camille",
+        "shen",
+        "wukong",
+        "galio",
+        "renekton",
+        "ornn"
+      ],
+      "situational": [
+        "yone",
+        "drmundo",
+        "olaf",
+        "mordekaiser",
+        "sion",
+        "gragas",
+        "sett",
+        "gwen",
+        "ksante",
+        "chogath",
+        "akali",
+        "ambessa",
+        "aatrox",
+        "warwick",
+        "darius",
+        "jax",
+        "urgot"
+      ],
+      "updatedAt": "2026-12-30T09:26:19.082Z"
+    },
+    "levimtvshow": {
+      "confident": [
+        "aurora",
+        "taliyah",
+        "hwei",
+        "syndra"
+      ],
+      "stable": [
+        "ahri",
+        "aurelionsol",
+        "zyra"
+      ],
+      "situational": [
+        "mel",
+        "morgana"
+      ],
+      "updatedAt": "2026-12-27T12:36:34.153Z"
+    },
+    "turbopudge2007": {
+      "confident": [
+        "braum",
+        "leona",
+        "seraphine",
+        "nami",
+        "lux",
+        "rakan",
+        "morgana",
+        "senna",
+        "poppy",
+        "rell",
+        "bard",
+        "maokai",
+        "soraka",
+        "sona"
+      ],
+      "stable": [
+        "janna",
+        "karma",
+        "nautilus",
+        "zilean",
+        "milio"
+      ],
+      "situational": [
+        "lulu",
+        "blitzcrank",
+        "yuumi",
+        "thresh",
+        "alistar",
+        "brand",
+        "hwei",
+        "pyke",
+        "galio",
+        "skarner",
+        "malphite",
+        "swain",
+        "ornn"
+      ],
+      "updatedAt": "2026-12-27T12:51:23.444Z"
+    },
+    "vhn": {
+      "confident": [
+        "ambessa",
+        "vi",
+        "hecarim",
+        "wukong",
+        "ekko",
+        "chogath",
+        "sylas"
+      ],
+      "stable": [
+        "jarvaniv",
+        "skarner",
+        "nocturne",
+        "xinzhao",
+        "taliyah",
+        "shyvana"
+      ],
+      "situational": [
+        "jax",
+        "olaf",
+        "pantheon",
+        "poppy",
+        "nidalee",
+        "amumu",
+        "aatrox",
+        "darius",
+        "camille",
+        "leesin",
+        "gwen",
+        "lillia",
+        "shen",
+        "nunu",
+        "viego",
+        "riven",
+        "jayce",
+        "rammus",
+        "gragas",
+        "warwick"
+      ],
+      "updatedAt": "2026-12-27T12:34:27.588Z"
+    },
+    "skadi": {
+      "confident": [
+        "corki",
+        "xayah",
+        "kaisa",
+        "yunara",
+        "sivir",
+        "vayne",
+        "twitch"
+      ],
+      "stable": [
+        "zeri",
+        "lucian",
+        "tristana",
+        "smolder",
+        "senna",
+        "varus"
+      ],
+      "situational": [
+        "ashe",
+        "ezreal",
+        "missfortune",
+        "caitlyn",
+        "kalista"
+      ],
+      "updatedAt": "2026-12-30T09:27:16.853Z"
+    },
+    "brasl": {
+      "confident": [],
+      "stable": [],
+      "situational": [],
+      "updatedAt": "2026-12-27T12:53:51.684Z"
+    },
+    "aphalin": {
+      "confident": [
+        "volibear",
+        "leesin",
+        "xinzhao",
+        "vi",
+        "jarvaniv"
+      ],
+      "stable": [
+        "amumu",
+        "warwick",
+        "hecarim",
+        "wukong",
+        "jax",
+        "poppy",
+        "rammus",
+        "skarner",
+        "shyvana"
+      ],
+      "situational": [
+        "camille",
+        "kindred",
+        "gwen",
+        "nocturne",
+        "masteryi",
+        "nunu",
+        "olaf",
+        "pantheon",
+        "reksai",
+        "sylas",
+        "tryndamere",
+        "fizz",
+        "evelynn",
+        "ekko",
+        "diana",
+        "khazix",
+        "drmundo",
+        "kayn",
+        "sett",
+        "nidalee",
+        "nautilus",
+        "garen",
+        "jayce",
+        "malphite",
+        "renekton",
+        "viego",
+        "ambessa"
+      ],
+      "updatedAt": "2026-12-30T10:18:02.451Z"
+    }
+  }
+}

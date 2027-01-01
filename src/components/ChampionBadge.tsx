@@ -67,7 +67,7 @@ export function ChampionBadge({
             backgroundColor: '#111315',
           }}
         >
-          {tier}
+          {TIER_META[tier].short}
         </span>
       )}
     </div>

@@ -37,7 +37,7 @@
     },
     "PlayerProfile": {
       "title": "PlayerProfile",
-      "description": "Официальный профиль игрока команды Iron Mantis с тир-листом S–D (редактирует только админ).",
+      "description": "Официальный профиль игрока команды Iron Mantis с пулом героев (Уверенно, Стабильно, Ситуативно; редактирует только админ).",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
@@ -49,14 +49,12 @@
         "isPublic": { "type": "boolean" },
         "bio": { "type": "string", "maxLength": 300 },
         "joinedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
-        "tierS": { "type": "array", "description": "Герои тира S (до 24)" },
-        "tierA": { "type": "array", "description": "Герои тира A (до 24)" },
-        "tierB": { "type": "array", "description": "Герои тира B (до 24)" },
-        "tierC": { "type": "array", "description": "Герои тира C (до 24)" },
-        "tierD": { "type": "array", "description": "Герои тира D (до 24)" },
+        "poolConfident": { "type": "array", "description": "Герои категории Уверенно (до 48)" },
+        "poolStable": { "type": "array", "description": "Герои категории Стабильно (до 48)" },
+        "poolSituational": { "type": "array", "description": "Герои категории Ситуативно (до 48)" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerId", "id", "nickname", "role", "isSub", "isPublic", "tierS", "tierA", "tierB", "tierC", "tierD", "updatedAt"]
+      "required": ["ownerId", "id", "nickname", "role", "isSub", "isPublic", "poolConfident", "poolStable", "poolSituational", "updatedAt"]
     },
     "DraftPreset": {
       "title": "DraftPreset",
@@ -133,7 +131,7 @@
     },
     "/players/{playerId}": {
       "schema": { "$ref": "#/entities/PlayerProfile" },
-      "description": "Официальный общий состав Iron Mantis и тир-листы S–D (чтение для всех, запись только для админа)."
+      "description": "Официальный общий состав Iron Mantis и пулы героев (Уверенно, Стабильно, Ситуативно; чтение для всех, запись только для админа)."
     },
     "/users/{userId}/matches/{matchId}": {
       "schema": { "$ref": "#/entities/MatchInfo" },

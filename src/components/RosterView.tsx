@@ -37,7 +37,14 @@ import type {
   PlayerProfile,
   TierKey,
 } from '../types';
-import { ROLE_LABELS, ROLE_SHORT, TIER_META, TIER_ORDER } from '../types';
+import {
+  MAX_POOL_CATEGORY_SIZE,
+  ROLE_LABELS,
+  ROLE_SHORT,
+  TIER_META,
+  TIER_ORDER,
+  createEmptyPool,
+} from '../types';
 import { ChampionBadge } from './ChampionBadge';
 import { PlayerAvatar, ROLE_FRAME_COLORS } from './PlayerAvatar';
 import { RoleIcon } from './RoleIcon';
@@ -246,7 +253,7 @@ export function RosterView({
 
   const addChampToTier = (champId: string, tier: TierKey) => {
     if (!canEditActive || !activePlayer) return;
-    if (activePlayer.tiers[tier].length >= 24) return;
+    if (activePlayer.tiers[tier].length >= MAX_POOL_CATEGORY_SIZE) return;
     const nextTiers = { ...activePlayer.tiers };
     TIER_ORDER.forEach((t) => {
       nextTiers[t] = nextTiers[t].filter((id) => id !== champId);
@@ -716,7 +723,7 @@ export function RosterView({
                     : 'border-transparent text-[#8E95A0] hover:text-[#ECEFF2]'
                 }`}
               >
-                Тирлист
+                Пул
               </button>
               <button
                 type="button"
@@ -735,7 +742,7 @@ export function RosterView({
               profileTab === 'tiers' && (
                 <button
                   type="button"
-                  onClick={() => openPicker('S')}
+                  onClick={() => openPicker('confident')}
                   aria-label="Добавить героя"
                   title="Добавить героя"
                   className="h-7 px-2.5 inline-flex items-center gap-1 rounded-[2px] border border-[#2E333B] bg-[#15181C] hover:border-[#C6F02B] hover:text-[#C6F02B] text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#ECEFF2] transition-colors shrink-0"
@@ -750,7 +757,7 @@ export function RosterView({
                 onClick={onOpenTelegramAuth}
                 title={
                   isOwnCard && needsReauth
-                    ? 'Подтвердите вход в Telegram, чтобы редактировать тирлист'
+                    ? 'Подтвердите вход в Telegram, чтобы редактировать пул'
                     : 'Авторизуйтесь, чтобы редактировать свой профиль'
                 }
                 className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[2px] border border-[#262A30] bg-[#111315] hover:bg-[#1A1D21] hover:border-[#3A404A] text-[10px] font-mono uppercase tracking-[0.06em] text-[#D4D8DD] hover:text-[#ECEFF2] transition-colors shrink-0"
@@ -885,7 +892,7 @@ export function RosterView({
             )}
           </section>
         ) : (
-          /* Horizontal Tier List S -> D */
+          /* Horizontal Pool: Уверенно -> Стабильно -> Ситуативно */
           <section className="rounded-[2px] border border-[#262A30] overflow-hidden bg-[#15181C] divide-y divide-[#1E2227]">
             {TIER_ORDER.map((tier) => {
               const meta = TIER_META[tier];
@@ -912,11 +919,11 @@ export function RosterView({
                   }`}
                 >
                   <div
-                    className="w-11 sm:w-16 shrink-0 flex flex-col items-center justify-center gap-0.5 py-2 border-r border-[#262A30]"
+                    className="w-24 sm:w-32 shrink-0 flex flex-col items-center justify-center gap-0.5 py-3 px-2 border-r border-[#262A30] text-center"
                     style={{ backgroundColor: meta.bg }}
                   >
                     <span
-                      className="font-display text-2xl sm:text-3xl font-bold leading-none"
+                      className="font-display text-xs sm:text-sm font-bold leading-tight tracking-[0.02em]"
                       style={{ color: meta.color }}
                     >
                       {meta.label}
@@ -952,7 +959,7 @@ export function RosterView({
                           </span>
                           {canEditActive && (
                             <div className="flex items-center">
-                              {tier !== 'S' && (
+                              {tier !== 'confident' && (
                                 <button
                                   onClick={() => moveChamp(champId, tier, -1)}
                                   aria-label="Выше"
@@ -961,7 +968,7 @@ export function RosterView({
                                   <ArrowUp className="w-3 h-3" />
                                 </button>
                               )}
-                              {tier !== 'D' && (
+                              {tier !== 'situational' && (
                                 <button
                                   onClick={() => moveChamp(champId, tier, 1)}
                                   aria-label="Ниже"
@@ -986,7 +993,7 @@ export function RosterView({
                     {canEditActive && (
                       <button
                         onClick={() => openPicker(tier)}
-                        aria-label={`Добавить в ${tier}`}
+                        aria-label={`Добавить в ${meta.label}`}
                         className="w-8 h-8 inline-flex items-center justify-center text-[#8E95A0] hover:text-[#C6F02B] bg-[#111315] border border-dashed border-[#323740] hover:border-[#C6F02B] rounded-[2px] transition-colors"
                       >
                         <Plus className="w-4 h-4" />
@@ -1005,7 +1012,7 @@ export function RosterView({
             <div
               role="dialog"
               aria-modal="true"
-              aria-label="Выбор героев в тирлист"
+              aria-label="Выбор героев в пул"
               onClick={(e) => {
                 if (e.target === e.currentTarget) setPickerTier(null);
               }}
@@ -1028,14 +1035,15 @@ export function RosterView({
                             key={t}
                             type="button"
                             onClick={() => setPickerTier(t)}
-                            className="h-8 px-2.5 sm:px-3 inline-flex items-center gap-1 text-xs font-mono font-bold transition-colors"
+                            className="h-8 px-2.5 sm:px-3 inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-mono font-bold transition-colors whitespace-nowrap"
                             style={
                               pickerTier === t
                                 ? { backgroundColor: TIER_META[t].bg, color: TIER_META[t].color }
                                 : { color: '#6F7782' }
                             }
                           >
-                            <span>{t}</span>
+                            <span className="sm:hidden">{TIER_META[t].short}</span>
+                            <span className="hidden sm:inline">{TIER_META[t].label}</span>
                             <span className="text-[10px] font-normal opacity-80 tabular-nums">
                               {count}
                             </span>
@@ -1043,7 +1051,7 @@ export function RosterView({
                         );
                       })}
                     </div>
-                    <span className="hidden sm:inline text-xs font-mono uppercase tracking-[0.05em] text-[#8E95A0]">
+                    <span className="hidden md:inline text-xs font-mono uppercase tracking-[0.05em] text-[#8E95A0]">
                       Выбор героев
                     </span>
                   </div>
@@ -1158,7 +1166,7 @@ export function RosterView({
                                   color: TIER_META[otherTier].color,
                                 }}
                               >
-                                {otherTier}
+                                {TIER_META[otherTier].short}
                               </span>
                             )}
                             <ChampionBadge
@@ -1178,8 +1186,8 @@ export function RosterView({
 
                 <div className="flex items-center justify-between gap-3 px-3 sm:px-5 py-2.5 border-t border-[#262A30] bg-[#131619] shrink-0">
                   <div className="text-xs font-mono text-[#8E95A0] tabular-nums">
-                    В тире <span style={{ color: TIER_META[pickerTier].color }} className="font-bold">{pickerTier}</span>:{' '}
-                    <span className="text-[#ECEFF2] font-semibold">{activePlayer.tiers[pickerTier].length}</span> / 24
+                    В «<span style={{ color: TIER_META[pickerTier].color }} className="font-bold">{TIER_META[pickerTier].label}</span>»:{' '}
+                    <span className="text-[#ECEFF2] font-semibold">{activePlayer.tiers[pickerTier].length}</span> / {MAX_POOL_CATEGORY_SIZE}
                   </div>
                   <button
                     type="button"
@@ -1267,7 +1275,7 @@ export function RosterView({
                 isCaptain: newIsCaptain,
                 bio: '',
                 joinedAt: /^\d{4}-\d{2}-\d{2}$/.test(newJoinedAt) ? newJoinedAt : undefined,
-                tiers: { S: [], A: [], B: [], C: [], D: [] },
+                tiers: createEmptyPool(),
                 updatedAt: new Date().toISOString(),
               });
               setAddOpen(false);
@@ -1430,7 +1438,7 @@ export function RosterView({
           <div className="hidden sm:grid sm:grid-cols-[1fr_7.5rem_8.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
             <span>Игрок / Роль</span>
             <span className="text-right">KDA / Игры</span>
-            <span className="text-right">Пул S</span>
+            <span className="text-right">Уверенно</span>
             <span />
           </div>
 
@@ -1542,7 +1550,7 @@ export function RosterView({
                               isCaptain: fp.isCaptain,
                               bio: fp.bio || '',
                               joinedAt: fp.joinedAt,
-                              tiers: { S: [], A: [], B: [], C: [], D: [] },
+                              tiers: createEmptyPool(),
                               updatedAt: new Date().toISOString(),
                             });
                           }}
@@ -1608,7 +1616,7 @@ function RosterRow({
   isMine: boolean;
   onOpen: () => void;
 }) {
-  const sHeroes = player.tiers.S.map(getChampion).filter(Boolean).slice(0, 4);
+  const sHeroes = player.tiers.confident.map(getChampion).filter(Boolean).slice(0, 4);
   const roleColor = ROLE_FRAME_COLORS[player.role] || ROLE_FRAME_COLORS.sub;
   const hasGames = Boolean(stats && stats.games > 0);
   const totalHeroes = TIER_ORDER.reduce((acc, t) => acc + player.tiers[t].length, 0);

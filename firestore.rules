@@ -71,10 +71,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function hasValidPoolFields(data) {
+      return (
+          (('poolConfident' in data) && ('poolStable' in data) && ('poolSituational' in data))
+          || (('tierS' in data) && ('tierA' in data) && ('tierB' in data) && ('tierC' in data) && ('tierD' in data))
+        )
+        && (!('poolConfident' in data) || isBoundedStringList(data.poolConfident, 48))
+        && (!('poolStable' in data) || isBoundedStringList(data.poolStable, 48))
+        && (!('poolSituational' in data) || isBoundedStringList(data.poolSituational, 48))
+        && (!('tierS' in data) || isBoundedStringList(data.tierS, 48))
+        && (!('tierA' in data) || isBoundedStringList(data.tierA, 48))
+        && (!('tierB' in data) || isBoundedStringList(data.tierB, 48))
+        && (!('tierC' in data) || isBoundedStringList(data.tierC, 48))
+        && (!('tierD' in data) || isBoundedStringList(data.tierD, 48));
+    }
+
     // Validation blueprint: Shared public PlayerProfile (admin-managed)
     function isValidSharedPlayerProfile(data, playerId) {
-      return data.keys().hasAll(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isPublic', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'joinedAt', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
+      return data.keys().hasAll(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isPublic', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'joinedAt', 'poolConfident', 'poolStable', 'poolSituational', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && data.id == playerId
         && isValidId(data.id)
@@ -85,18 +100,14 @@ service cloud.firestore {
         && data.isPublic is bool
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
         && (!('joinedAt' in data) || (data.joinedAt is string && data.joinedAt.size() == 10 && data.joinedAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
-        && isBoundedStringList(data.tierS, 24)
-        && isBoundedStringList(data.tierA, 24)
-        && isBoundedStringList(data.tierB, 24)
-        && isBoundedStringList(data.tierC, 24)
-        && isBoundedStringList(data.tierD, 24)
+        && hasValidPoolFields(data)
         && data.updatedAt is timestamp;
     }
 
     // Validation blueprint: User-scoped PlayerProfile
     function isValidPlayerProfile(data, userId, playerId) {
-      return data.keys().hasAll(['ownerId', 'id', 'nickname', 'role', 'isSub', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'joinedAt', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
+      return data.keys().hasAll(['ownerId', 'id', 'nickname', 'role', 'isSub', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'id', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'joinedAt', 'poolConfident', 'poolStable', 'poolSituational', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt'])
         && data.ownerId == userId
         && data.id == playerId
         && isValidId(data.id)
@@ -107,11 +118,7 @@ service cloud.firestore {
         && (!('isPublic' in data) || data.isPublic is bool)
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
         && (!('joinedAt' in data) || (data.joinedAt is string && data.joinedAt.size() == 10 && data.joinedAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
-        && isBoundedStringList(data.tierS, 24)
-        && isBoundedStringList(data.tierA, 24)
-        && isBoundedStringList(data.tierB, 24)
-        && isBoundedStringList(data.tierC, 24)
-        && isBoundedStringList(data.tierD, 24)
+        && hasValidPoolFields(data)
         && data.updatedAt is timestamp;
     }
 
@@ -201,7 +208,7 @@ service cloud.firestore {
         && isValidSharedPlayerProfile(incoming(), playerId)
         && incoming().id == existing().id
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'joinedAt', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'joinedAt', 'poolConfident', 'poolStable', 'poolSituational', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(playerId);
     }
 
@@ -269,7 +276,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'joinedAt', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'role', 'isSub', 'isCaptain', 'isPublic', 'bio', 'joinedAt', 'poolConfident', 'poolStable', 'poolSituational', 'tierS', 'tierA', 'tierB', 'tierC', 'tierD', 'updatedAt']);
         allow delete: if isAdmin() && isOwner(userId) && isValidId(playerId);
       }
 

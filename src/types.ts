@@ -1,6 +1,6 @@
 export type RoleKey = 'top' | 'jungle' | 'mid' | 'adc' | 'sup' | 'sub';
 export type LaneRole = 'top' | 'jungle' | 'mid' | 'adc' | 'sup';
-export type TierKey = 'S' | 'A' | 'B' | 'C' | 'D';
+export type TierKey = 'confident' | 'stable' | 'situational';
 export type TeamSide = 'blue' | 'red';
 export type NavTab = 'home' | 'roster' | 'matches' | 'lobbies' | 'draft' | 'sandbox';
 
@@ -16,11 +16,74 @@ export interface Champion {
 }
 
 export interface TierListMap {
-  S: string[];
-  A: string[];
-  B: string[];
-  C: string[];
-  D: string[];
+  confident: string[];
+  stable: string[];
+  situational: string[];
+}
+
+export const MAX_POOL_CATEGORY_SIZE = 48;
+
+export function createEmptyPool(): TierListMap {
+  return { confident: [], stable: [], situational: [] };
+}
+
+function cleanPoolIds(arr: unknown, maxLen: number): string[] {
+  if (!Array.isArray(arr)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of arr) {
+    if (typeof item !== 'string') continue;
+    const id = item.trim().slice(0, 64);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= maxLen) break;
+  }
+  return out;
+}
+
+/**
+ * Normalizes either the new 3-category pool ({ confident, stable, situational })
+ * or legacy 5-tier format ({ S, A, B, C, D }) without losing any champions.
+ * Mapping: S -> confident, A -> stable, B/C/D -> situational.
+ */
+export function normalizePoolMap(
+  raw: unknown,
+  maxLen: number = MAX_POOL_CATEGORY_SIZE
+): TierListMap {
+  if (!raw || typeof raw !== 'object') return createEmptyPool();
+  const obj = raw as Record<string, unknown>;
+  const hasNew =
+    Array.isArray(obj.confident) ||
+    Array.isArray(obj.stable) ||
+    Array.isArray(obj.situational);
+  const confidentRaw = hasNew ? obj.confident : obj.S;
+  const stableRaw = hasNew ? obj.stable : obj.A;
+  const situationalRaw = hasNew
+    ? obj.situational
+    : [
+        ...(Array.isArray(obj.B) ? obj.B : []),
+        ...(Array.isArray(obj.C) ? obj.C : []),
+        ...(Array.isArray(obj.D) ? obj.D : []),
+      ];
+
+  const seen = new Set<string>();
+  const dedupe = (list: string[]): string[] => {
+    const res: string[] = [];
+    for (const id of list) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      res.push(id);
+      if (res.length >= maxLen) break;
+    }
+    return res;
+  };
+
+  return {
+    confident: dedupe(cleanPoolIds(confidentRaw, maxLen)),
+    stable: dedupe(cleanPoolIds(stableRaw, maxLen)),
+    situational: dedupe(cleanPoolIds(situationalRaw, maxLen)),
+  };
 }
 
 export interface PlayerProfile {
@@ -327,14 +390,33 @@ export const ROLE_SHORT: Record<LaneRole, string> = {
 
 export const LANE_ORDER: LaneRole[] = ['top', 'jungle', 'mid', 'adc', 'sup'];
 
-export const TIER_ORDER: TierKey[] = ['S', 'A', 'B', 'C', 'D'];
+export const TIER_ORDER: TierKey[] = ['confident', 'stable', 'situational'];
 
-export const TIER_META: Record<TierKey, { label: string; color: string; bg: string; border: string }> = {
-  S: { label: 'S', color: '#FB923C', bg: 'rgba(249, 115, 22, 0.16)', border: 'rgba(249, 115, 22, 0.35)' },
-  A: { label: 'A', color: '#FDE047', bg: 'rgba(234, 179, 8, 0.16)', border: 'rgba(234, 179, 8, 0.35)' },
-  B: { label: 'B', color: '#4ADE80', bg: 'rgba(34, 197, 94, 0.16)', border: 'rgba(34, 197, 94, 0.35)' },
-  C: { label: 'C', color: '#60A5FA', bg: 'rgba(59, 130, 246, 0.16)', border: 'rgba(59, 130, 246, 0.35)' },
-  D: { label: 'D', color: '#F87171', bg: 'rgba(239, 68, 68, 0.16)', border: 'rgba(239, 68, 68, 0.35)' },
+export const TIER_META: Record<
+  TierKey,
+  { label: string; short: string; color: string; bg: string; border: string }
+> = {
+  confident: {
+    label: 'Уверенно',
+    short: 'УВ',
+    color: '#4ADE80',
+    bg: 'rgba(34, 197, 94, 0.14)',
+    border: 'rgba(74, 222, 128, 0.35)',
+  },
+  stable: {
+    label: 'Стабильно',
+    short: 'СТ',
+    color: '#FDE047',
+    bg: 'rgba(234, 179, 8, 0.14)',
+    border: 'rgba(253, 224, 71, 0.35)',
+  },
+  situational: {
+    label: 'Ситуативно',
+    short: 'СИ',
+    color: '#60A5FA',
+    bg: 'rgba(59, 130, 246, 0.14)',
+    border: 'rgba(96, 165, 250, 0.35)',
+  },
 };
 
 export const HERO_BANNER_URL = '/src/assets/images/hero_arena_mantis_1798135151318.jpg';

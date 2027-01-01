@@ -448,7 +448,7 @@ export function TelegramAuthModal({
           <div className="space-y-3">
             {needsReauth && !errorText && (
               <div className="bg-amber-500/12 border border-amber-500/35 rounded-[2px] px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
-                Подтвердите вход в Telegram, чтобы редактировать свой тирлист.
+                Подтвердите вход в Telegram, чтобы редактировать свой пул.
               </div>
             )}
             {errorText && (

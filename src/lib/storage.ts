@@ -13,19 +13,21 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, isFirestoreOfflineError, OperationType } from './firebase';
 import { DEFAULT_DRAFTS, DEFAULT_EVENT, DEFAULT_MATCH, DEFAULT_PLAYERS } from '../data/defaults';
-import type {
-  DraftPreset,
-  EventCategory,
-  EventInfo,
-  LobbyRole,
-  LobbyRsvp,
-  LobbyRsvpResponse,
-  LobbySide,
-  LobbyStatus,
-  MatchInfo,
-  MatchLobby,
-  PlayerProfile,
-  TacticSetup,
+import {
+  MAX_POOL_CATEGORY_SIZE,
+  normalizePoolMap,
+  type DraftPreset,
+  type EventCategory,
+  type EventInfo,
+  type LobbyRole,
+  type LobbyRsvp,
+  type LobbyRsvpResponse,
+  type LobbySide,
+  type LobbyStatus,
+  type MatchInfo,
+  type MatchLobby,
+  type PlayerProfile,
+  type TacticSetup,
 } from '../types';
 
 const LS_KEYS = {
@@ -72,20 +74,25 @@ function sanitizeArray(arr: string[], maxLen: number): string[] {
 }
 
 function normalizePlayer(p: PlayerProfile): PlayerProfile {
-  if (p.id === 'turbopudge2007') {
+  const normalizedTiers = normalizePoolMap(p.tiers, MAX_POOL_CATEGORY_SIZE);
+  const base: PlayerProfile = {
+    ...p,
+    tiers: normalizedTiers,
+  };
+  if (base.id === 'turbopudge2007') {
     return {
-      ...p,
+      ...base,
       nickname: 'TurboPudge2007',
-      isCaptain: p.isCaptain ?? true,
+      isCaptain: base.isCaptain ?? true,
     };
   }
-  if (p.id === 'brasl' && p.role === 'sub') {
+  if (base.id === 'brasl' && base.role === 'sub') {
     return {
-      ...p,
+      ...base,
       role: 'mid',
     };
   }
-  return p;
+  return base;
 }
 
 const ROLE_SORT_ORDER: Record<string, number> = {
@@ -228,13 +235,28 @@ export async function fetchSharedPlayers(): Promise<PlayerProfile[] | null> {
         isCaptain: typeof d.isCaptain === 'boolean' ? d.isCaptain : undefined,
         bio: String(d.bio || ''),
         joinedAt: rawJoinedAt,
-        tiers: {
-          S: Array.isArray(d.tierS) ? d.tierS.map(String) : [],
-          A: Array.isArray(d.tierA) ? d.tierA.map(String) : [],
-          B: Array.isArray(d.tierB) ? d.tierB.map(String) : [],
-          C: Array.isArray(d.tierC) ? d.tierC.map(String) : [],
-          D: Array.isArray(d.tierD) ? d.tierD.map(String) : [],
-        },
+        tiers:
+          Array.isArray(d.poolConfident) ||
+          Array.isArray(d.poolStable) ||
+          Array.isArray(d.poolSituational)
+            ? normalizePoolMap(
+                {
+                  confident: d.poolConfident,
+                  stable: d.poolStable,
+                  situational: d.poolSituational,
+                },
+                MAX_POOL_CATEGORY_SIZE
+              )
+            : normalizePoolMap(
+                {
+                  S: d.tierS,
+                  A: d.tierA,
+                  B: d.tierB,
+                  C: d.tierC,
+                  D: d.tierD,
+                },
+                MAX_POOL_CATEGORY_SIZE
+              ),
         updatedAt: toOptionalIsoString(d.updatedAt),
       });
     });
@@ -263,11 +285,9 @@ export async function saveSharedPlayerToCloud(uid: string, player: PlayerProfile
       isPublic: true,
       bio: (player.bio || '').slice(0, 300),
       ...(validJoinedAt ? { joinedAt: validJoinedAt } : {}),
-      tierS: sanitizeArray(player.tiers.S, 24),
-      tierA: sanitizeArray(player.tiers.A, 24),
-      tierB: sanitizeArray(player.tiers.B, 24),
-      tierC: sanitizeArray(player.tiers.C, 24),
-      tierD: sanitizeArray(player.tiers.D, 24),
+      poolConfident: sanitizeArray(player.tiers.confident, MAX_POOL_CATEGORY_SIZE),
+      poolStable: sanitizeArray(player.tiers.stable, MAX_POOL_CATEGORY_SIZE),
+      poolSituational: sanitizeArray(player.tiers.situational, MAX_POOL_CATEGORY_SIZE),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

@@ -1,14 +1,17 @@
 import { auth } from './firebase';
-import type {
-  DraftPreset,
-  EventInfo,
-  LobbyRole,
-  LobbyRsvpResponse,
-  MatchLobby,
-  MatchResultRecord,
-  TacticSetup,
-  TelegramPlayerLink,
-  TelegramReactionsMap,
+import {
+  MAX_POOL_CATEGORY_SIZE,
+  normalizePoolMap,
+  type DraftPreset,
+  type EventInfo,
+  type LobbyRole,
+  type LobbyRsvpResponse,
+  type MatchLobby,
+  type MatchResultRecord,
+  type TacticSetup,
+  type TelegramPlayerLink,
+  type TelegramReactionsMap,
+  type TierListMap,
 } from '../types';
 
 export type TelegramNotifyAction = 'created' | 'updated' | 'reminder' | 'cancelled' | 'rsvp';
@@ -232,12 +235,7 @@ export async function revokeTelegramSession(sessionToken: string): Promise<void>
   }
 }
 
-export interface ServerPlayerTiers {
-  S: string[];
-  A: string[];
-  B: string[];
-  C: string[];
-  D: string[];
+export interface ServerPlayerTiers extends TierListMap {
   updatedAt: string;
 }
 
@@ -245,8 +243,25 @@ export async function fetchServerPlayerTiers(): Promise<Record<string, ServerPla
   try {
     const resp = await fetch('/api/players/tiers', { cache: 'no-store' });
     if (!resp.ok) return {};
-    const data = (await resp.json()) as { tiers?: Record<string, ServerPlayerTiers> };
-    return data.tiers && typeof data.tiers === 'object' ? data.tiers : {};
+    const data = (await resp.json()) as {
+      pools?: Record<string, Record<string, unknown>>;
+      tiers?: Record<string, Record<string, unknown>>;
+    };
+    const raw =
+      data.pools && typeof data.pools === 'object'
+        ? data.pools
+        : data.tiers && typeof data.tiers === 'object'
+          ? data.tiers
+          : {};
+    const out: Record<string, ServerPlayerTiers> = {};
+    for (const [pid, val] of Object.entries(raw)) {
+      if (!val || typeof val !== 'object') continue;
+      out[pid] = {
+        ...normalizePoolMap(val, MAX_POOL_CATEGORY_SIZE),
+        updatedAt: typeof val.updatedAt === 'string' ? val.updatedAt : new Date().toISOString(),
+      };
+    }
+    return out;
   } catch {
     return {};
   }
@@ -523,7 +538,7 @@ export async function saveServerSchedule(
 
 export async function saveServerPlayerTiers(
   playerId: string,
-  tiers: { S: string[]; A: string[]; B: string[]; C: string[]; D: string[] },
+  pool: TierListMap,
   tgSessionToken?: string | null
 ): Promise<TelegramNotifyResult> {
   try {
@@ -542,7 +557,7 @@ export async function saveServerPlayerTiers(
     const resp = await fetch(`/api/players/${encodeURIComponent(playerId)}/tiers`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ tiers }),
+      body: JSON.stringify({ pool }),
     });
     const data = (await resp.json().catch(() => ({}))) as TelegramNotifyResult;
     if (!resp.ok || !data.ok) {
@@ -550,7 +565,7 @@ export async function saveServerPlayerTiers(
         ok: false,
         status: resp.status,
         code: data.code,
-        message: data.message || 'Не удалось сохранить тирлист',
+        message: data.message || 'Не удалось сохранить пул',
       };
     }
     return { ok: true, status: resp.status };
@@ -752,7 +767,9 @@ export async function deleteServerFormerPlayer(
 export interface AdminBackupData {
   roster?: ServerRosterPlayer[];
   formerPlayers?: ServerFormerPlayer[];
-  playerTiers: Record<string, ServerPlayerTiers>;
+  playerPools: Record<string, ServerPlayerTiers>;
+  /** Legacy field accepted when importing older backup files */
+  playerTiers?: Record<string, unknown>;
   matches: Record<string, MatchResultRecord>;
   teamDrafts: Record<string, DraftPreset>;
   scheduleEvent: EventInfo | null;
@@ -772,7 +789,7 @@ export interface AdminBackupPayload {
 export interface AdminBackupCounts {
   roster?: number;
   formerPlayers?: number;
-  tiers: number;
+  pools: number;
   matches: number;
   drafts: number;
   schedule: boolean;
@@ -815,7 +832,7 @@ export async function restoreAdminBackup(
   data?: {
     roster?: ServerRosterPlayer[];
     formerPlayers?: ServerFormerPlayer[];
-    playerTiers: Record<string, ServerPlayerTiers>;
+    playerPools: Record<string, ServerPlayerTiers>;
     matches: MatchResultRecord[];
     teamDrafts: DraftPreset[];
     scheduleEvent: EventInfo | null;
@@ -841,7 +858,7 @@ export async function restoreAdminBackup(
       data?: {
         roster?: ServerRosterPlayer[];
         formerPlayers?: ServerFormerPlayer[];
-        playerTiers: Record<string, ServerPlayerTiers>;
+        playerPools: Record<string, ServerPlayerTiers>;
         matches: MatchResultRecord[];
         teamDrafts: DraftPreset[];
         scheduleEvent: EventInfo | null;

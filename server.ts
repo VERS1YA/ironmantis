@@ -6,17 +6,21 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { DEFAULT_PLAYERS } from './src/data/defaults.ts';
 import { computePlayerStats, formatPlayerStatsLines, parseDurationSeconds } from './src/lib/stats.ts';
-import type {
-  EnemyMatchStat,
-  EventCategory,
-  EventInfo,
-  LaneRole,
-  MatchGrade,
-  MatchMapRecord,
-  MatchMedal,
-  MatchResultRecord,
-  PlayerMatchStat,
-  TeamSide,
+import {
+  MAX_POOL_CATEGORY_SIZE,
+  createEmptyPool,
+  normalizePoolMap,
+  type EnemyMatchStat,
+  type EventCategory,
+  type EventInfo,
+  type LaneRole,
+  type MatchGrade,
+  type MatchMapRecord,
+  type MatchMedal,
+  type MatchResultRecord,
+  type PlayerMatchStat,
+  type TeamSide,
+  type TierListMap,
 } from './src/types.ts';
 import { renderMatchCardPng } from './matchCardImage.ts';
 import { getTierListCacheKey, renderTierListPng } from './tierListImage.ts';
@@ -398,12 +402,7 @@ interface TrackedLobby {
   updatedAt: string;
 }
 
-interface StoredPlayerTiers {
-  S: string[];
-  A: string[];
-  B: string[];
-  C: string[];
-  D: string[];
+interface StoredPlayerPool extends TierListMap {
   updatedAt: string;
 }
 
@@ -439,7 +438,7 @@ interface SyncStore {
   formerPlayers?: FormerPlayerEntry[];
   playerLinks: Record<string, PlayerLink>;
   lobbies: Record<string, TrackedLobby>;
-  playerTiers: Record<string, StoredPlayerTiers>;
+  playerPools: Record<string, StoredPlayerPool>;
   tgSessions: Record<string, StoredTgSession>;
   teamDrafts: Record<string, StoredTeamDraft>;
   matches: Record<string, MatchResultRecord>;
@@ -574,7 +573,7 @@ function createEmptyStore(): SyncStore {
     formerPlayers: [],
     playerLinks: {},
     lobbies: {},
-    playerTiers: {},
+    playerPools: {},
     tgSessions: {},
     teamDrafts: {},
     matches: {},
@@ -857,18 +856,25 @@ function hashSessionToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
-function sanitizeTierList(raw: unknown, seen: Set<string>): string[] {
-  if (!Array.isArray(raw)) return [];
-  const out: string[] = [];
-  for (const item of raw) {
-    if (out.length >= 24) break;
-    if (typeof item !== 'string') continue;
-    const id = item.trim().toLowerCase();
-    if (!CHAMP_ID_RE.test(id) || seen.has(id)) continue;
-    seen.add(id);
-    out.push(id);
-  }
-  return out;
+function sanitizePoolMap(raw: unknown): TierListMap {
+  const normalized = normalizePoolMap(raw, MAX_POOL_CATEGORY_SIZE);
+  const seen = new Set<string>();
+  const filterValid = (list: string[]): string[] => {
+    const out: string[] = [];
+    for (const item of list) {
+      if (out.length >= MAX_POOL_CATEGORY_SIZE) break;
+      const id = item.trim().toLowerCase();
+      if (!CHAMP_ID_RE.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  };
+  return {
+    confident: filterValid(normalized.confident),
+    stable: filterValid(normalized.stable),
+    situational: filterValid(normalized.situational),
+  };
 }
 
 function getUpstashConfig(): { url: string; token: string } | null {
@@ -899,7 +905,7 @@ function parseSyncStore(raw: string): SyncStore {
 }
 
 function parseSyncStoreObject(
-  parsed: Partial<SyncStore>,
+  parsed: Partial<SyncStore> & { playerTiers?: Record<string, unknown> },
   extraRosterIds?: Iterable<string>
 ): SyncStore {
     const parsedRoster = sanitizeRosterEntries(parsed.roster);
@@ -983,18 +989,20 @@ function parseSyncStoreObject(
       }
     }
 
-    const playerTiers: Record<string, StoredPlayerTiers> = {};
-    if (parsed.playerTiers && typeof parsed.playerTiers === 'object') {
-      for (const [pid, val] of Object.entries(parsed.playerTiers)) {
+    const playerPools: Record<string, StoredPlayerPool> = {};
+    const rawPoolsSource =
+      parsed.playerPools && typeof parsed.playerPools === 'object'
+        ? parsed.playerPools
+        : parsed.playerTiers && typeof parsed.playerTiers === 'object'
+          ? parsed.playerTiers
+          : null;
+    if (rawPoolsSource) {
+      for (const [pid, val] of Object.entries(rawPoolsSource)) {
         if (!activeIds.has(pid) || !val || typeof val !== 'object') continue;
-        const t = val as Partial<StoredPlayerTiers>;
-        const seen = new Set<string>();
-        playerTiers[pid] = {
-          S: sanitizeTierList(t.S, seen),
-          A: sanitizeTierList(t.A, seen),
-          B: sanitizeTierList(t.B, seen),
-          C: sanitizeTierList(t.C, seen),
-          D: sanitizeTierList(t.D, seen),
+        const t = val as Record<string, unknown>;
+        const clean = sanitizePoolMap(t);
+        playerPools[pid] = {
+          ...clean,
           updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date().toISOString(),
         };
       }
@@ -1073,7 +1081,7 @@ function parseSyncStoreObject(
       formerPlayers: parsedFormerPlayers,
       playerLinks,
       lobbies,
-      playerTiers,
+      playerPools,
       tgSessions,
       teamDrafts,
       matches,
@@ -1154,10 +1162,10 @@ async function hydrateSyncStoreFromRedis(): Promise<boolean> {
         }
         syncStore.playerLinks = { ...remote.playerLinks, ...syncStore.playerLinks };
         syncStore.lobbies = { ...remote.lobbies, ...syncStore.lobbies };
-        for (const [pid, remoteTiers] of Object.entries(remote.playerTiers)) {
-          const local = syncStore.playerTiers[pid];
-          if (!local || new Date(remoteTiers.updatedAt).getTime() >= new Date(local.updatedAt).getTime()) {
-            syncStore.playerTiers[pid] = remoteTiers;
+        for (const [pid, remotePool] of Object.entries(remote.playerPools)) {
+          const local = syncStore.playerPools[pid];
+          if (!local || new Date(remotePool.updatedAt).getTime() >= new Date(local.updatedAt).getTime()) {
+            syncStore.playerPools[pid] = remotePool;
           }
         }
         syncStore.tgSessions = { ...remote.tgSessions, ...syncStore.tgSessions };
@@ -2005,7 +2013,7 @@ async function sendTelegramPhoto(
   chatId: number | string,
   pngBuffer: Buffer,
   captionHtml: string,
-  filename = 'tierlist.png'
+  filename = 'pool.png'
 ): Promise<{ ok: boolean; status: number; description?: string; fileId?: string }> {
   try {
     const form = new FormData();
@@ -2115,16 +2123,14 @@ async function sendPlayerProfileCard(
 ): Promise<void> {
   const known = getActiveRoster().find((p) => p.id === playerId);
   const defaultPlayer = DEFAULT_PLAYERS.find((p) => p.id === playerId);
-  const overrideTiers = syncStore.playerTiers[playerId];
-  const tiers = overrideTiers
+  const overridePool = syncStore.playerPools[playerId];
+  const tiers: TierListMap = overridePool
     ? {
-        S: overrideTiers.S,
-        A: overrideTiers.A,
-        B: overrideTiers.B,
-        C: overrideTiers.C,
-        D: overrideTiers.D,
+        confident: overridePool.confident,
+        stable: overridePool.stable,
+        situational: overridePool.situational,
       }
-    : defaultPlayer?.tiers || { S: [], A: [], B: [], C: [], D: [] };
+    : defaultPlayer?.tiers || createEmptyPool();
 
   const allMatches = Object.values(syncStore.matches);
   const stats = computePlayerStats(playerId, allMatches);
@@ -2156,7 +2162,7 @@ async function sendPlayerProfileCard(
     role: defaultPlayer?.role || known?.role || fallbackRole || 'flex',
     isSub: defaultPlayer?.isSub,
     tiers,
-    updatedAt: overrideTiers?.updatedAt || defaultPlayer?.updatedAt,
+    updatedAt: overridePool?.updatedAt || defaultPlayer?.updatedAt,
   };
   const cacheKey = getTierListCacheKey(cardInput);
   const cachedFileId = tierCardFileIdCache.get(cacheKey);
@@ -2198,7 +2204,7 @@ async function sendPlayerProfileCard(
       });
     }
   } catch (err) {
-    console.error('Tierlist render error:', err);
+    console.error('Pool card render error:', err);
     await telegramApiCall(token, 'sendMessage', {
       chat_id: chatId,
       text: `${captionHtml}\n\n<i>⚠️ Картинку пула временно не удалось сформировать.</i>`,
@@ -3752,7 +3758,7 @@ async function createServer() {
     }
 
     syncStore.roster = current.filter((p) => p.id !== playerId);
-    delete syncStore.playerTiers[playerId];
+    delete syncStore.playerPools[playerId];
 
     // Record deleted player in team player history
     const nowIso = new Date().toISOString();
@@ -3833,10 +3839,10 @@ async function createServer() {
     if (getUpstashConfig() && !redisHydrated) {
       await hydrateSyncStoreFromRedis();
     }
-    res.json({ tiers: syncStore.playerTiers });
+    res.json({ pools: syncStore.playerPools, tiers: syncStore.playerPools });
   });
 
-  // Only the verified admin OR the player linked to this profile (via Google or Telegram session) can update its tier list
+  // Only the verified admin OR the player linked to this profile (via Google or Telegram session) can update its champion pool
   app.post('/api/players/:playerId/tiers', async (req, res) => {
     const playerId = typeof req.params.playerId === 'string' ? req.params.playerId.trim().toLowerCase() : '';
     if (getUpstashConfig() && !redisHydrated) {
@@ -3890,7 +3896,7 @@ async function createServer() {
       res.status(401).json({
         ok: false,
         code: 'session_invalid',
-        message: 'Авторизуйтесь, чтобы редактировать свой тирлист',
+        message: 'Авторизуйтесь, чтобы редактировать свой пул',
       });
       return;
     }
@@ -3901,26 +3907,24 @@ async function createServer() {
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
-    const tiersRaw =
-      body?.tiers && typeof body.tiers === 'object'
-        ? (body.tiers as Record<string, unknown>)
-        : null;
-    if (!tiersRaw) {
-      res.status(400).json({ ok: false, message: 'Некорректные данные тирлиста' });
+    const rawPool =
+      body?.pool && typeof body.pool === 'object'
+        ? (body.pool as Record<string, unknown>)
+        : body?.tiers && typeof body.tiers === 'object'
+          ? (body.tiers as Record<string, unknown>)
+          : null;
+    if (!rawPool) {
+      res.status(400).json({ ok: false, message: 'Некорректные данные пула' });
       return;
     }
 
-    const seen = new Set<string>();
-    const next: StoredPlayerTiers = {
-      S: sanitizeTierList(tiersRaw.S, seen),
-      A: sanitizeTierList(tiersRaw.A, seen),
-      B: sanitizeTierList(tiersRaw.B, seen),
-      C: sanitizeTierList(tiersRaw.C, seen),
-      D: sanitizeTierList(tiersRaw.D, seen),
+    const cleanPool = sanitizePoolMap(rawPool);
+    const next: StoredPlayerPool = {
+      ...cleanPool,
       updatedAt: new Date().toISOString(),
     };
 
-    syncStore.playerTiers[playerId] = next;
+    syncStore.playerPools[playerId] = next;
     persistNow();
 
     // Pre-warm rendered PNG cache so the next /profile or /myprofile in team chat responds fast
@@ -3931,19 +3935,13 @@ async function createServer() {
       nickname: knownPlayer?.nickname || defaultPlayer?.nickname || playerId,
       role: defaultPlayer?.role || knownPlayer?.role || 'flex',
       isSub: defaultPlayer?.isSub,
-      tiers: {
-        S: next.S,
-        A: next.A,
-        B: next.B,
-        C: next.C,
-        D: next.D,
-      },
+      tiers: cleanPool,
       updatedAt: next.updatedAt,
     }).catch(() => {
       // Non-fatal background cache warm-up
     });
 
-    res.json({ ok: true, playerId, tiers: next });
+    res.json({ ok: true, playerId, pool: next, tiers: next });
   });
 
   function buildMatchCardCaptionHtml(match: MatchResultRecord, playerNames: Map<string, string>): string {
@@ -4272,7 +4270,7 @@ async function createServer() {
       data: {
         roster: getActiveRosterEntries(),
         formerPlayers: getFormerPlayers(),
-        playerTiers: syncStore.playerTiers,
+        playerPools: syncStore.playerPools,
         matches: syncStore.matches,
         teamDrafts: syncStore.teamDrafts,
         scheduleEvent: syncStore.scheduleEvent,
@@ -4335,7 +4333,7 @@ async function createServer() {
       if (Array.isArray((rawBackup.data as Partial<SyncStore>).formerPlayers)) {
         syncStore.formerPlayers = [...(incoming.formerPlayers || [])];
       }
-      syncStore.playerTiers = { ...incoming.playerTiers };
+      syncStore.playerPools = { ...incoming.playerPools };
       syncStore.matches = { ...incoming.matches };
       syncStore.teamDrafts = { ...incoming.teamDrafts };
       syncStore.scheduleEvent = incoming.scheduleEvent;
@@ -4371,10 +4369,10 @@ async function createServer() {
           (a, b) => new Date(b.removedAt).getTime() - new Date(a.removedAt).getTime()
         );
       }
-      for (const [pid, t] of Object.entries(incoming.playerTiers)) {
-        const cur = syncStore.playerTiers[pid];
+      for (const [pid, t] of Object.entries(incoming.playerPools)) {
+        const cur = syncStore.playerPools[pid];
         if (!cur || new Date(t.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
-          syncStore.playerTiers[pid] = t;
+          syncStore.playerPools[pid] = t;
         }
       }
       for (const [id, m] of Object.entries(incoming.matches)) {
@@ -4428,7 +4426,7 @@ async function createServer() {
       counts: {
         roster: getActiveRosterEntries().length,
         formerPlayers: getFormerPlayers().length,
-        tiers: Object.keys(syncStore.playerTiers).length,
+        pools: Object.keys(syncStore.playerPools).length,
         matches: Object.keys(syncStore.matches).length,
         drafts: Object.keys(syncStore.teamDrafts).length,
         schedule: Boolean(syncStore.scheduleEvent),
@@ -4438,7 +4436,7 @@ async function createServer() {
       data: {
         roster: getActiveRosterEntries(),
         formerPlayers: getFormerPlayers(),
-        playerTiers: syncStore.playerTiers,
+        playerPools: syncStore.playerPools,
         matches: Object.values(syncStore.matches).sort(
           (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime()
         ),

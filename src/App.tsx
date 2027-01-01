@@ -74,19 +74,23 @@ import {
   type ServerPlayerTiers,
   type TelegramNotifyResult,
 } from './lib/telegram';
-import type {
-  DraftPreset,
-  EventInfo,
-  FormerPlayerEntry,
-  LobbyRole,
-  LobbyRsvp,
-  MatchLobby,
-  MatchResultRecord,
-  NavTab,
-  PlayerProfile,
-  TacticSetup,
-  TelegramPlayerLink,
-  TelegramReactionsMap,
+import {
+  MAX_POOL_CATEGORY_SIZE,
+  createEmptyPool,
+  normalizePoolMap,
+  type DraftPreset,
+  type EventInfo,
+  type FormerPlayerEntry,
+  type LobbyRole,
+  type LobbyRsvp,
+  type MatchLobby,
+  type MatchResultRecord,
+  type NavTab,
+  type PlayerProfile,
+  type TacticSetup,
+  type TelegramPlayerLink,
+  type TelegramReactionsMap,
+  type TierListMap,
 } from './types';
 
 const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
@@ -216,15 +220,10 @@ function AppShell() {
   }, [isTeamMember, activeTab]);
 
   const countTierChamps = useCallback(
-    (t?: { S?: string[]; A?: string[]; B?: string[]; C?: string[]; D?: string[] }): number => {
+    (t?: Partial<TierListMap> | null): number => {
       if (!t) return 0;
-      return (
-        (Array.isArray(t.S) ? t.S.length : 0) +
-        (Array.isArray(t.A) ? t.A.length : 0) +
-        (Array.isArray(t.B) ? t.B.length : 0) +
-        (Array.isArray(t.C) ? t.C.length : 0) +
-        (Array.isArray(t.D) ? t.D.length : 0)
-      );
+      const n = normalizePoolMap(t, MAX_POOL_CATEGORY_SIZE);
+      return n.confident.length + n.stable.length + n.situational.length;
     },
     []
   );
@@ -240,18 +239,12 @@ function AppShell() {
         const localTime = p.updatedAt ? new Date(p.updatedAt).getTime() || 0 : 0;
         const localCount = countTierChamps(p.tiers);
         const remoteCount = countTierChamps(remote);
-        // Prefer server tiers if newer/equal OR if base has empty tiers (e.g. metadata-only bump or blank roster fallback) while server has saved pools
+        // Prefer server pool if newer/equal OR if base has empty pool while server has saved heroes
         if (remoteTime >= localTime || (localCount === 0 && remoteCount > 0)) {
           changed = true;
           return {
             ...p,
-            tiers: {
-              S: remote.S,
-              A: remote.A,
-              B: remote.B,
-              C: remote.C,
-              D: remote.D,
-            },
+            tiers: normalizePoolMap(remote, MAX_POOL_CATEGORY_SIZE),
             updatedAt: remoteTime >= localTime ? remote.updatedAt : p.updatedAt || remote.updatedAt,
           };
         }
@@ -407,7 +400,7 @@ function AppShell() {
               isCaptain: rp.isCaptain,
               bio: rp.bio || lp?.bio || '',
               joinedAt: rp.joinedAt ?? lp?.joinedAt,
-              tiers: lp?.tiers ?? { S: [], A: [], B: [], C: [], D: [] },
+              tiers: lp?.tiers ?? createEmptyPool(),
               updatedAt: lp?.updatedAt,
             };
           });
@@ -531,7 +524,7 @@ function AppShell() {
 
       setSyncing(true);
       try {
-        // Load official shared roster + latest per-player tier-list edits.
+        // Load official shared roster + latest per-player pool edits.
         // Never auto-overwrite Firestore with local defaults on empty/failed reads.
         const [sharedPlayers, serverTiers] = await Promise.all([
           fetchSharedPlayers(),
@@ -660,7 +653,7 @@ function AppShell() {
             isCaptain: rp.isCaptain,
             bio: rp.bio ?? prev?.bio ?? '',
             joinedAt: rp.joinedAt ?? prev?.joinedAt,
-            tiers: prev?.tiers ?? { S: [], A: [], B: [], C: [], D: [] },
+            tiers: prev?.tiers ?? createEmptyPool(),
             updatedAt: prev?.updatedAt || nowIso,
           };
         });
@@ -675,17 +668,11 @@ function AppShell() {
       }
 
       const nextPlayers = basePlayers.map((p) => {
-        const restored = data.playerTiers[p.id];
+        const restored = data.playerPools[p.id];
         if (restored) {
           const updated: PlayerProfile = {
             ...p,
-            tiers: {
-              S: restored.S || [],
-              A: restored.A || [],
-              B: restored.B || [],
-              C: restored.C || [],
-              D: restored.D || [],
-            },
+            tiers: normalizePoolMap(restored, MAX_POOL_CATEGORY_SIZE),
             updatedAt: restored.updatedAt || nowIso,
           };
           updatedPlayersList.push(updated);
@@ -694,7 +681,7 @@ function AppShell() {
         if (mode === 'replace') {
           const cleared: PlayerProfile = {
             ...p,
-            tiers: { S: [], A: [], B: [], C: [], D: [] },
+            tiers: createEmptyPool(),
             updatedAt: nowIso,
           };
           updatedPlayersList.push(cleared);

@@ -17,19 +17,22 @@ import {
   type ServerPlayerTiers,
   type ServerRosterPlayer,
 } from '../lib/telegram';
-import type {
-  DraftPreset,
-  EventInfo,
-  FormerPlayerEntry,
-  MatchResultRecord,
-  PlayerProfile,
-  TacticSetup,
+import {
+  MAX_POOL_CATEGORY_SIZE,
+  normalizePoolMap,
+  type DraftPreset,
+  type EventInfo,
+  type FormerPlayerEntry,
+  type MatchResultRecord,
+  type PlayerProfile,
+  type TacticSetup,
+  type TierListMap,
 } from '../types';
 
 export interface RestoredBackupData {
   roster?: ServerRosterPlayer[];
   formerPlayers?: FormerPlayerEntry[];
-  playerTiers: Record<string, ServerPlayerTiers>;
+  playerPools: Record<string, ServerPlayerTiers>;
   matches: MatchResultRecord[];
   teamDrafts: DraftPreset[];
   scheduleEvent: EventInfo | null;
@@ -85,16 +88,13 @@ function formatBackupDate(iso?: string): string {
   }
 }
 
-function countChampionsInTiers(
-  tiers?: Partial<Record<'S' | 'A' | 'B' | 'C' | 'D', string[]>> | null
-): number {
-  if (!tiers) return 0;
+function countChampionsInPool(pool?: Partial<TierListMap> | null): number {
+  if (!pool) return 0;
+  const normalized = normalizePoolMap(pool, MAX_POOL_CATEGORY_SIZE);
   return (
-    (tiers.S?.length || 0) +
-    (tiers.A?.length || 0) +
-    (tiers.B?.length || 0) +
-    (tiers.C?.length || 0) +
-    (tiers.D?.length || 0)
+    normalized.confident.length +
+    normalized.stable.length +
+    normalized.situational.length
   );
 }
 
@@ -133,10 +133,15 @@ function sanitizeBackupTactics(raw: unknown): TacticSetup[] {
 
 function countBackupItems(payload: AdminBackupPayload): AdminBackupCounts {
   const d = payload.data;
+  const rawPools = isPlainRecord(d.playerPools)
+    ? d.playerPools
+    : isPlainRecord(d.playerTiers)
+      ? d.playerTiers
+      : null;
   return {
     roster: Array.isArray(d.roster) ? d.roster.length : 0,
     formerPlayers: Array.isArray(d.formerPlayers) ? d.formerPlayers.length : 0,
-    tiers: isPlainRecord(d.playerTiers) ? Object.keys(d.playerTiers).length : 0,
+    pools: rawPools ? Object.keys(rawPools).length : 0,
     matches: isPlainRecord(d.matches) ? Object.keys(d.matches).length : 0,
     drafts: isPlainRecord(d.teamDrafts) ? Object.keys(d.teamDrafts).length : 0,
     schedule: Boolean(d.scheduleEvent && isPlainRecord(d.scheduleEvent)),
@@ -194,11 +199,11 @@ export function BackupModal({
   } | null>(null);
 
   const liveCounts = useMemo(() => {
-    const filledTiers = players.filter((p) => countChampionsInTiers(p.tiers) > 0).length;
+    const filledPools = players.filter((p) => countChampionsInPool(p.tiers) > 0).length;
     return {
       roster: players.length,
       formerPlayers: formerPlayers.length,
-      tiers: filledTiers,
+      pools: filledPools,
       matches: matches.length,
       drafts: drafts.length,
       tactics: tactics.length,
@@ -261,19 +266,25 @@ export function BackupModal({
         }
       }
 
-      const mergedTiers: Record<string, ServerPlayerTiers> = {
-        ...res.backup.data.playerTiers,
-      };
+      const serverPoolsRaw = isPlainRecord(res.backup.data.playerPools)
+        ? res.backup.data.playerPools
+        : isPlainRecord(res.backup.data.playerTiers)
+          ? res.backup.data.playerTiers
+          : {};
+      const mergedPools: Record<string, ServerPlayerTiers> = {};
+      for (const [pid, val] of Object.entries(serverPoolsRaw)) {
+        if (!isPlainRecord(val)) continue;
+        mergedPools[pid] = {
+          ...normalizePoolMap(val, MAX_POOL_CATEGORY_SIZE),
+          updatedAt: typeof val.updatedAt === 'string' ? val.updatedAt : new Date().toISOString(),
+        };
+      }
       for (const p of players) {
-        if (countChampionsInTiers(p.tiers) === 0) continue;
-        const existing = mergedTiers[p.id];
-        if (!existing || countChampionsInTiers(existing) === 0) {
-          mergedTiers[p.id] = {
-            S: p.tiers.S || [],
-            A: p.tiers.A || [],
-            B: p.tiers.B || [],
-            C: p.tiers.C || [],
-            D: p.tiers.D || [],
+        if (countChampionsInPool(p.tiers) === 0) continue;
+        const existing = mergedPools[p.id];
+        if (!existing || countChampionsInPool(existing) === 0) {
+          mergedPools[p.id] = {
+            ...normalizePoolMap(p.tiers, MAX_POOL_CATEGORY_SIZE),
             updatedAt: p.updatedAt || new Date().toISOString(),
           };
         }
@@ -310,16 +321,18 @@ export function BackupModal({
         }
       }
 
+      const cleanData = { ...res.backup.data };
+      delete cleanData.playerTiers;
       const mergedPayload: AdminBackupPayload = {
         ...res.backup,
         data: {
-          ...res.backup.data,
+          ...cleanData,
           roster: Array.from(rosterById.values()),
           formerPlayers: Array.from(formerById.values()).map((fp) => ({
             ...fp,
             role: fp.role,
           })),
-          playerTiers: mergedTiers,
+          playerPools: mergedPools,
           matches: mergedMatches,
           teamDrafts: mergedDrafts,
           tactics: sanitizeBackupTactics(tactics),
@@ -342,7 +355,7 @@ export function BackupModal({
       const counts = countBackupItems(mergedPayload);
       setStatusMessage({
         type: 'success',
-        text: `Файл скачан: состав — ${counts.roster ?? 0}, бывшие — ${counts.formerPlayers ?? 0}, тирлистов — ${counts.tiers}, матчей — ${counts.matches}, драфтов — ${counts.drafts}, схем — ${counts.tactics ?? 0}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
+        text: `Файл скачан: состав — ${counts.roster ?? 0}, бывшие — ${counts.formerPlayers ?? 0}, пулов — ${counts.pools}, матчей — ${counts.matches}, драфтов — ${counts.drafts}, схем — ${counts.tactics ?? 0}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
       });
     } finally {
       setDownloading(false);
@@ -405,7 +418,7 @@ export function BackupModal({
       const counts = res.counts || {
         roster: res.data.roster?.length || 0,
         formerPlayers: res.data.formerPlayers?.length || 0,
-        tiers: Object.keys(res.data.playerTiers).length,
+        pools: Object.keys(res.data.playerPools).length,
         matches: res.data.matches.length,
         drafts: res.data.teamDrafts.length,
         schedule: Boolean(res.data.scheduleEvent),
@@ -415,7 +428,7 @@ export function BackupModal({
       const tacticsSuffix = restoredTactics !== undefined ? `, схем — ${restoredTactics.length}` : '';
       setStatusMessage({
         type: 'success',
-        text: `Восстановлено (${mode === 'replace' ? 'замена' : 'объединение'}): состав — ${counts.roster ?? (res.data.roster?.length || 0)}, бывшие — ${counts.formerPlayers ?? 0}, тирлистов — ${counts.tiers}, матчей — ${counts.matches}, драфтов — ${counts.drafts}${tacticsSuffix}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
+        text: `Восстановлено (${mode === 'replace' ? 'замена' : 'объединение'}): состав — ${counts.roster ?? (res.data.roster?.length || 0)}, бывшие — ${counts.formerPlayers ?? 0}, пулов — ${counts.pools}, матчей — ${counts.matches}, драфтов — ${counts.drafts}${tacticsSuffix}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
       });
       resetFileSelection();
     } finally {
@@ -486,7 +499,7 @@ export function BackupModal({
                   Скачать бэкап (JSON)
                 </h3>
                 <p className="mt-1 text-[11px] text-[#8E95A0] leading-relaxed">
-                  Сохраняет состав, бывших игроков, тирлисты, матчи (карты, баны, статистику, MVP и S/A), драфты, схемы карты, расписание, лобби Telegram и привязки. Ключи и сессии не включаются.
+                  Сохраняет состав, бывших игроков, пулы героев, матчи (карты, баны, статистику, MVP и S/A), драфты, схемы карты, расписание, лобби Telegram и привязки. Ключи и сессии не включаются.
                 </p>
               </div>
             </div>
@@ -499,9 +512,9 @@ export function BackupModal({
                 </div>
               </div>
               <div className="px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
-                <div className="text-[10px] uppercase tracking-[0.06em] text-[#6F7782]">Тиры</div>
+                <div className="text-[10px] uppercase tracking-[0.06em] text-[#6F7782]">Пулы</div>
                 <div className="mt-0.5 text-sm font-bold text-[#ECEFF2] tabular-nums">
-                  {liveCounts.tiers}
+                  {liveCounts.pools}
                 </div>
               </div>
               <div className="px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
@@ -616,9 +629,9 @@ export function BackupModal({
                       </div>
                     </div>
                     <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
-                      <div className="text-[9px] uppercase text-[#6F7782]">Тиры</div>
+                      <div className="text-[9px] uppercase text-[#6F7782]">Пулы</div>
                       <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
-                        {previewCounts.tiers}
+                        {previewCounts.pools}
                       </div>
                     </div>
                     <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
@@ -689,7 +702,7 @@ export function BackupModal({
                   >
                     {mode === 'merge'
                       ? 'Сохранит текущие записи и добавит недостающие или более свежие данные из файла.'
-                      : 'Полностью заменит состав (если есть в файле), тирлисты, матчи, драфты и расписание содержимым файла. Привязки и подписчики сохранятся, если их нет в файле.'}
+                      : 'Полностью заменит состав (если есть в файле), пулы героев, матчи, драфты и расписание содержимым файла. Привязки и подписчики сохранятся, если их нет в файле.'}
                   </p>
                 </div>
 

@@ -450,14 +450,14 @@ export function HomeView({
           <div className="hidden sm:grid sm:grid-cols-[1fr_7rem_7.5rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
             <span>Игрок / Роль</span>
             <span className="text-right">KDA / Игры</span>
-            <span className="text-right">Пул S</span>
+            <span className="text-right">Уверенно</span>
             <span />
           </div>
 
           {mainRoster.map((player) => {
             const st = playerStatsMap[player.id];
             const roleColor = ROLE_FRAME_COLORS[player.role] || ROLE_FRAME_COLORS.sub;
-            const sHeroes = player.tiers.S.map(getChampion).filter(Boolean).slice(0, 3);
+            const sHeroes = player.tiers.confident.map(getChampion).filter(Boolean).slice(0, 3);
             const hasGames = Boolean(st && st.games > 0);
             return (
               <button

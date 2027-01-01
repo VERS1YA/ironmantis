@@ -35,11 +35,9 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     isSub: false,
     bio: 'Капитан и топлейнер Iron Mantis. Предпочитает агрессивные дуэли, сплит-пуш и контроль верхней половины карты.',
     tiers: {
-      S: ['aatrox', 'camille', 'ambessa'],
-      A: ['renekton', 'fiora', 'jax', 'ornn'],
-      B: ['gwen', 'jayce', 'sett', 'shen'],
-      C: ['darius', 'malphite', 'riven'],
-      D: ['garen', 'sion'],
+      confident: ['aatrox', 'camille', 'ambessa'],
+      stable: ['renekton', 'fiora', 'jax', 'ornn'],
+      situational: ['gwen', 'jayce', 'sett', 'shen', 'darius', 'malphite', 'riven', 'garen', 'sion'],
     },
   },
   {
@@ -49,11 +47,9 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     isSub: false,
     bio: 'Лесник с упором на ранний темп, контр-джангл и точные тайминги на объектах реки.',
     tiers: {
-      S: ['leesin', 'viego', 'vi'],
-      A: ['jarvaniv', 'xinzhao', 'khazix', 'gragas'],
-      B: ['hecarim', 'kayn', 'volibear', 'wukong'],
-      C: ['nunu', 'shyvana'],
-      D: ['masteryi', 'rammus'],
+      confident: ['leesin', 'viego', 'vi'],
+      stable: ['jarvaniv', 'xinzhao', 'khazix', 'gragas'],
+      situational: ['hecarim', 'kayn', 'volibear', 'wukong', 'nunu', 'shyvana', 'masteryi', 'rammus'],
     },
   },
   {
@@ -63,11 +59,9 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     isSub: true,
     bio: 'Лесник запаса состава Iron Mantis.',
     tiers: {
-      S: [],
-      A: [],
-      B: [],
-      C: [],
-      D: [],
+      confident: [],
+      stable: [],
+      situational: [],
     },
   },
   {
@@ -77,11 +71,9 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     isSub: false,
     bio: 'Плеймейкер центральной линии. Силён в роумах под дракона, командных файтах и контроле волны.',
     tiers: {
-      S: ['orianna', 'syndra', 'ahri'],
-      A: ['akali', 'yone', 'twistedfate', 'viktor'],
-      B: ['galio', 'ekko', 'lissandra', 'taliyah'],
-      C: ['yasuo', 'zed', 'katarina'],
-      D: ['fizz', 'kassadin'],
+      confident: ['orianna', 'syndra', 'ahri'],
+      stable: ['akali', 'yone', 'twistedfate', 'viktor'],
+      situational: ['galio', 'ekko', 'lissandra', 'taliyah', 'yasuo', 'zed', 'katarina', 'fizz', 'kassadin'],
     },
   },
   {
@@ -91,11 +83,9 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     isSub: false,
     bio: 'Основной керри команды. Стабильный фарм, чистое позиционирование и хладнокровие в лейт-гейм драках.',
     tiers: {
-      S: ['kaisa', 'ezreal', 'xayah'],
-      A: ['jinx', 'caitlyn', 'varus', 'ashe'],
-      B: ['jhin', 'lucian', 'zeri', 'missfortune'],
-      C: ['samira', 'sivir', 'tristana'],
-      D: ['draven', 'vayne'],
+      confident: ['kaisa', 'ezreal', 'xayah'],
+      stable: ['jinx', 'caitlyn', 'varus', 'ashe'],
+      situational: ['jhin', 'lucian', 'zeri', 'missfortune', 'samira', 'sivir', 'tristana', 'draven', 'vayne'],
     },
   },
   {
@@ -106,11 +96,9 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     isCaptain: true,
     bio: 'Шотколлер и саппорт инициации. Отвечает за глубокий вижн красными вардами и входы в тимфайты.',
     tiers: {
-      S: ['thresh', 'nautilus', 'rakan'],
-      A: ['leona', 'alistar', 'karma', 'braum'],
-      B: ['nami', 'lulu', 'pyke', 'renata'],
-      C: ['blitzcrank', 'rell', 'soraka'],
-      D: ['yuumi'],
+      confident: ['thresh', 'nautilus', 'rakan'],
+      stable: ['leona', 'alistar', 'karma', 'braum'],
+      situational: ['nami', 'lulu', 'pyke', 'renata', 'blitzcrank', 'rell', 'soraka', 'yuumi'],
     },
   },
   {
@@ -120,11 +108,9 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
     isSub: true,
     bio: 'Универсальный игрок запаса (флекс). Может закрыть топ, мид или лес при смене стратегии или в затяжной серии BO5.',
     tiers: {
-      S: ['gragas', 'jayce', 'shen'],
-      A: ['galio', 'volibear', 'karma', 'ahri'],
-      B: ['jarvaniv', 'malphite', 'twistedfate', 'sett'],
-      C: ['renekton', 'ezreal', 'vi'],
-      D: ['garen', 'masteryi'],
+      confident: ['gragas', 'jayce', 'shen'],
+      stable: ['galio', 'volibear', 'karma', 'ahri'],
+      situational: ['jarvaniv', 'malphite', 'twistedfate', 'sett', 'renekton', 'ezreal', 'vi', 'garen', 'masteryi'],
     },
   },
 ];
