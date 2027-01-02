@@ -18,13 +18,17 @@ import {
   type ServerRosterPlayer,
 } from '../lib/telegram';
 import {
+  MAX_META_CATEGORY_SIZE,
   MAX_POOL_CATEGORY_SIZE,
+  META_CATEGORY_ORDER,
   normalizeFeaturedChampions,
+  normalizeMetaMap,
   normalizePoolMap,
   type DraftPreset,
   type EventInfo,
   type FormerPlayerEntry,
   type MatchResultRecord,
+  type MetaListData,
   type PlayerProfile,
   type TacticSetup,
   type TierListMap,
@@ -37,6 +41,7 @@ export interface RestoredBackupData {
   matches: MatchResultRecord[];
   teamDrafts: DraftPreset[];
   scheduleEvent: EventInfo | null;
+  metaList?: MetaListData | null;
   lobbies?: Record<string, unknown>;
   tactics?: TacticSetup[];
 }
@@ -50,6 +55,7 @@ interface BackupModalProps {
   drafts: DraftPreset[];
   tactics?: TacticSetup[];
   event: EventInfo;
+  metaList?: MetaListData | null;
   onRestored: (data: RestoredBackupData, mode: 'merge' | 'replace') => Promise<void> | void;
 }
 
@@ -99,6 +105,23 @@ function countChampionsInPool(pool?: Partial<TierListMap> | null): number {
   );
 }
 
+function countChampionsInMeta(meta?: Partial<MetaListData> | null): number {
+  if (!meta) return 0;
+  const src = meta.categories && typeof meta.categories === 'object' ? meta.categories : meta;
+  const normalized = normalizeMetaMap(src, MAX_META_CATEGORY_SIZE);
+  return META_CATEGORY_ORDER.reduce((sum, cat) => sum + normalized[cat].length, 0);
+}
+
+function normalizeBackupMeta(raw: unknown): MetaListData | null {
+  if (!isPlainRecord(raw)) return null;
+  const src = isPlainRecord(raw.categories) ? raw.categories : raw;
+  return {
+    patch: typeof raw.patch === 'string' ? raw.patch.slice(0, 24) : '',
+    categories: normalizeMetaMap(src, MAX_META_CATEGORY_SIZE),
+    ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+  };
+}
+
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
@@ -146,6 +169,7 @@ function countBackupItems(payload: AdminBackupPayload): AdminBackupCounts {
     matches: isPlainRecord(d.matches) ? Object.keys(d.matches).length : 0,
     drafts: isPlainRecord(d.teamDrafts) ? Object.keys(d.teamDrafts).length : 0,
     schedule: Boolean(d.scheduleEvent && isPlainRecord(d.scheduleEvent)),
+    meta: countChampionsInMeta(d.metaList as Partial<MetaListData> | null | undefined),
     lobbies: isPlainRecord(d.lobbies) ? Object.keys(d.lobbies).length : 0,
     tactics: Array.isArray(d.tactics) ? d.tactics.length : 0,
     links: isPlainRecord(d.playerLinks) ? Object.keys(d.playerLinks).length : 0,
@@ -185,6 +209,7 @@ export function BackupModal({
   drafts,
   tactics = [],
   event,
+  metaList = null,
   onRestored,
 }: BackupModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -208,9 +233,10 @@ export function BackupModal({
       matches: matches.length,
       drafts: drafts.length,
       tactics: tactics.length,
+      meta: countChampionsInMeta(metaList),
       hasSchedule: Boolean(event?.title?.trim()),
     };
-  }, [players, formerPlayers, matches, drafts, tactics, event]);
+  }, [players, formerPlayers, matches, drafts, tactics, metaList, event]);
 
   useEffect(() => {
     if (!open) return;
@@ -331,6 +357,19 @@ export function BackupModal({
         }
       }
 
+      const serverMeta = normalizeBackupMeta(res.backup.data.metaList);
+      const localMeta = normalizeBackupMeta(metaList);
+      const serverMetaTs = serverMeta?.updatedAt ? new Date(serverMeta.updatedAt).getTime() || 0 : 0;
+      const localMetaTs = localMeta?.updatedAt ? new Date(localMeta.updatedAt).getTime() || 0 : 0;
+      const localMetaHasContent =
+        Boolean(localMeta) && (countChampionsInMeta(localMeta) > 0 || Boolean(localMeta?.patch));
+      const mergedMeta =
+        serverMeta && (!localMetaHasContent || serverMetaTs >= localMetaTs)
+          ? serverMeta
+          : localMetaHasContent
+            ? localMeta
+            : serverMeta;
+
       const cleanData = { ...res.backup.data };
       delete cleanData.playerTiers;
       const mergedPayload: AdminBackupPayload = {
@@ -346,6 +385,7 @@ export function BackupModal({
           matches: mergedMatches,
           teamDrafts: mergedDrafts,
           tactics: sanitizeBackupTactics(tactics),
+          metaList: mergedMeta,
           scheduleEvent: res.backup.data.scheduleEvent || (event?.title?.trim() ? event : null),
         },
       };
@@ -365,7 +405,7 @@ export function BackupModal({
       const counts = countBackupItems(mergedPayload);
       setStatusMessage({
         type: 'success',
-        text: `Файл скачан: состав — ${counts.roster ?? 0}, бывшие — ${counts.formerPlayers ?? 0}, пулов — ${counts.pools}, матчей — ${counts.matches}, драфтов — ${counts.drafts}, схем — ${counts.tactics ?? 0}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
+        text: `Файл скачан: состав — ${counts.roster ?? 0}, бывшие — ${counts.formerPlayers ?? 0}, пулов — ${counts.pools}, мета — ${counts.meta ?? 0}, матчей — ${counts.matches}, драфтов — ${counts.drafts}, схем — ${counts.tactics ?? 0}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
       });
     } finally {
       setDownloading(false);
@@ -413,6 +453,10 @@ export function BackupModal({
       const restoredTactics = Array.isArray(parsedBackup.data.tactics)
         ? sanitizeBackupTactics(parsedBackup.data.tactics)
         : undefined;
+      const restoredMeta =
+        Object.prototype.hasOwnProperty.call(res.data, 'metaList')
+          ? res.data.metaList
+          : undefined;
       await onRestored(
         {
           ...res.data,
@@ -420,6 +464,7 @@ export function BackupModal({
             ...fp,
             role: fp.role === 'flex' ? 'sub' : fp.role,
           })),
+          ...(restoredMeta !== undefined ? { metaList: restoredMeta } : {}),
           ...(restoredTactics !== undefined ? { tactics: restoredTactics } : {}),
         },
         mode
@@ -432,13 +477,14 @@ export function BackupModal({
         matches: res.data.matches.length,
         drafts: res.data.teamDrafts.length,
         schedule: Boolean(res.data.scheduleEvent),
+        meta: countChampionsInMeta(res.data.metaList),
         lobbies: isPlainRecord(res.data.lobbies) ? Object.keys(res.data.lobbies).length : 0,
         links: 0,
       };
       const tacticsSuffix = restoredTactics !== undefined ? `, схем — ${restoredTactics.length}` : '';
       setStatusMessage({
         type: 'success',
-        text: `Восстановлено (${mode === 'replace' ? 'замена' : 'объединение'}): состав — ${counts.roster ?? (res.data.roster?.length || 0)}, бывшие — ${counts.formerPlayers ?? 0}, пулов — ${counts.pools}, матчей — ${counts.matches}, драфтов — ${counts.drafts}${tacticsSuffix}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
+        text: `Восстановлено (${mode === 'replace' ? 'замена' : 'объединение'}): состав — ${counts.roster ?? (res.data.roster?.length || 0)}, бывшие — ${counts.formerPlayers ?? 0}, пулов — ${counts.pools}, мета — ${counts.meta ?? countChampionsInMeta(res.data.metaList)}, матчей — ${counts.matches}, драфтов — ${counts.drafts}${tacticsSuffix}, лобби TG — ${counts.lobbies ?? 0}, расписание — ${counts.schedule ? 'есть' : 'нет'}`,
       });
       resetFileSelection();
     } finally {
@@ -509,12 +555,12 @@ export function BackupModal({
                   Скачать бэкап (JSON)
                 </h3>
                 <p className="mt-1 text-[11px] text-[#8E95A0] leading-relaxed">
-                  Сохраняет состав, бывших игроков, пулы героев, матчи (карты, баны, статистику, MVP и S/A), драфты, схемы карты, расписание, лобби Telegram и привязки. Ключи и сессии не включаются.
+                  Сохраняет состав, бывших игроков, пулы героев, мету, матчи (карты, баны, статистику, MVP и S/A), драфты, схемы карты, расписание, лобби Telegram и привязки. Ключи и сессии не включаются.
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
               <div className="px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
                 <div className="text-[10px] uppercase tracking-[0.06em] text-[#6F7782]">Состав</div>
                 <div className="mt-0.5 text-sm font-bold text-[#ECEFF2] tabular-nums">
@@ -525,6 +571,12 @@ export function BackupModal({
                 <div className="text-[10px] uppercase tracking-[0.06em] text-[#6F7782]">Пулы</div>
                 <div className="mt-0.5 text-sm font-bold text-[#ECEFF2] tabular-nums">
                   {liveCounts.pools}
+                </div>
+              </div>
+              <div className="px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
+                <div className="text-[10px] uppercase tracking-[0.06em] text-[#6F7782]">Мета</div>
+                <div className="mt-0.5 text-sm font-bold text-[#ECEFF2] tabular-nums">
+                  {liveCounts.meta}
                 </div>
               </div>
               <div className="px-2.5 py-2 bg-[#111315] border border-[#262A30] rounded-[2px]">
@@ -625,7 +677,7 @@ export function BackupModal({
                       {formatBackupDate(parsedBackup.exportedAt)}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 pt-1">
+                  <div className="grid grid-cols-3 gap-1.5 pt-1">
                     <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
                       <div className="text-[9px] uppercase text-[#6F7782]">Состав</div>
                       <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
@@ -642,6 +694,12 @@ export function BackupModal({
                       <div className="text-[9px] uppercase text-[#6F7782]">Пулы</div>
                       <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
                         {previewCounts.pools}
+                      </div>
+                    </div>
+                    <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">
+                      <div className="text-[9px] uppercase text-[#6F7782]">Мета</div>
+                      <div className="text-xs font-bold text-[#ECEFF2] tabular-nums">
+                        {previewCounts.meta ?? 0}
                       </div>
                     </div>
                     <div className="px-2 py-1.5 bg-[#15181C] border border-[#262A30] rounded-[2px]">

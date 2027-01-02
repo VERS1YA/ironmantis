@@ -8,9 +8,12 @@ import { DEFAULT_PLAYERS } from './src/data/defaults.ts';
 import { computePlayerStats, formatPlayerStatsLines, parseDurationSeconds } from './src/lib/stats.ts';
 import {
   MAX_FEATURED_CHAMPIONS,
+  MAX_META_CATEGORY_SIZE,
   MAX_POOL_CATEGORY_SIZE,
+  META_CATEGORY_ORDER,
   createEmptyPool,
   normalizeFeaturedChampions,
+  normalizeMetaMap,
   normalizePoolMap,
   type EnemyMatchStat,
   type EventCategory,
@@ -20,11 +23,13 @@ import {
   type MatchMapRecord,
   type MatchMedal,
   type MatchResultRecord,
+  type MetaListData,
   type PlayerMatchStat,
   type TeamSide,
   type TierListMap,
 } from './src/types.ts';
 import { renderMatchCardPng } from './matchCardImage.ts';
+import { getMetaCardCacheKey, renderMetaCardPng } from './metaCardImage.ts';
 import { getTierListCacheKey, renderTierListPng } from './tierListImage.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -446,6 +451,7 @@ interface SyncStore {
   teamDrafts: Record<string, StoredTeamDraft>;
   matches: Record<string, MatchResultRecord>;
   scheduleEvent: EventInfo | null;
+  metaList: MetaListData | null;
   notifSubscribers: Record<string, NotifSubscriber>;
 }
 
@@ -581,6 +587,7 @@ function createEmptyStore(): SyncStore {
     teamDrafts: {},
     matches: {},
     scheduleEvent: null,
+    metaList: null,
     notifSubscribers: {},
   };
 }
@@ -832,6 +839,49 @@ function sanitizeEventInfo(raw: unknown): EventInfo | null {
   };
 }
 
+function sanitizeMetaListData(raw: unknown): MetaListData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const srcCategories =
+    obj.categories && typeof obj.categories === 'object' ? obj.categories : obj;
+  const normalized = normalizeMetaMap(srcCategories, MAX_META_CATEGORY_SIZE);
+  const seen = new Set<string>();
+  const cleanCat = (list: string[]): string[] => {
+    const out: string[] = [];
+    for (const rawId of list) {
+      const id = rawId.trim().toLowerCase();
+      if (!CHAMP_ID_RE.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= MAX_META_CATEGORY_SIZE) break;
+    }
+    return out;
+  };
+  const categories: MetaListData['categories'] = {
+    first_pick: cleanCat(normalized.first_pick),
+    strong: cleanCat(normalized.strong),
+    special: cleanCat(normalized.special),
+    default: cleanCat(normalized.default),
+    otp: cleanCat(normalized.otp),
+    weak: cleanCat(normalized.weak),
+  };
+  const patch = cleanText(obj.patch, 24);
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && !Number.isNaN(new Date(obj.updatedAt).getTime())
+      ? obj.updatedAt
+      : new Date().toISOString();
+  return {
+    ...(patch ? { patch } : {}),
+    categories,
+    updatedAt,
+  };
+}
+
+function countMetaChampions(meta: MetaListData | null | undefined): number {
+  if (!meta?.categories) return 0;
+  return META_CATEGORY_ORDER.reduce((sum, cat) => sum + (meta.categories[cat]?.length || 0), 0);
+}
+
 function sanitizeDraftSlotArray(raw: unknown, allowPlayerId = false): string[] {
   const out: string[] = [];
   const src = Array.isArray(raw) ? raw : [];
@@ -1065,6 +1115,7 @@ function parseSyncStoreObject(
     }
 
     const scheduleEvent = sanitizeEventInfo(parsed.scheduleEvent);
+    const metaList = sanitizeMetaListData(parsed.metaList);
 
     const notifSubscribers: Record<string, NotifSubscriber> = {};
     if (parsed.notifSubscribers && typeof parsed.notifSubscribers === 'object') {
@@ -1097,6 +1148,7 @@ function parseSyncStoreObject(
       teamDrafts,
       matches,
       scheduleEvent,
+      metaList,
       notifSubscribers,
     };
 }
@@ -1206,6 +1258,16 @@ async function hydrateSyncStoreFromRedis(): Promise<boolean> {
           const localTs = localEv?.updatedAt ? new Date(localEv.updatedAt).getTime() || 0 : 0;
           if (!localEv || remoteTs >= localTs) {
             syncStore.scheduleEvent = remote.scheduleEvent;
+          }
+        }
+        if (remote.metaList) {
+          const localMeta = syncStore.metaList;
+          const remoteTs = remote.metaList.updatedAt
+            ? new Date(remote.metaList.updatedAt).getTime() || 0
+            : 0;
+          const localTs = localMeta?.updatedAt ? new Date(localMeta.updatedAt).getTime() || 0 : 0;
+          if (!localMeta || remoteTs >= localTs) {
+            syncStore.metaList = remote.metaList;
           }
         }
         for (const [k, remoteSub] of Object.entries(remote.notifSubscribers)) {
@@ -1541,6 +1603,7 @@ const INFO_COMMANDS_TEXT = [
   '/start - регистрация в системе',
   '/profile @тег участника - показывать статистику игрока и его пул (статистика текстом, пул - картинка)',
   '/myprofile - показывать мою статистику (статистика текстом, пул - картинка)',
+  '/meta - актуальная мета команды (картинка)',
   '/notification - присылать мне уведомление о предстоящих матчах',
 ].join('\n');
 
@@ -2018,6 +2081,8 @@ async function telegramApiCall(
 
 const tierCardFileIdCache = new Map<string, string>();
 const MAX_TIER_FILE_ID_CACHE = 60;
+const metaCardFileIdCache = new Map<string, string>();
+const MAX_META_FILE_ID_CACHE = 20;
 
 async function sendTelegramPhoto(
   token: string,
@@ -2222,6 +2287,74 @@ async function sendPlayerProfileCard(
       text: `${captionHtml}\n\n<i>⚠️ Картинку пула временно не удалось сформировать.</i>`,
       parse_mode: 'HTML',
     });
+  }
+}
+
+function buildMetaCardCaptionHtml(meta: MetaListData): string {
+  const totalCount = countMetaChampions(meta);
+  const lines = ['<b>Iron Mantis</b>  Актуальная мета'];
+  if (meta.patch?.trim()) {
+    lines.push(`Патч: <b>${escapeHtml(meta.patch.trim())}</b>`);
+  }
+  lines.push(`Героев в мете: <b>${totalCount}</b>`);
+  return lines.join('\n');
+}
+
+async function sendMetaCardToChat(
+  token: string,
+  chatId: number | string,
+  meta: MetaListData | null
+): Promise<{ ok: boolean; message: string }> {
+  const totalCount = countMetaChampions(meta);
+  if (!meta || totalCount === 0) {
+    return { ok: false, message: 'Список меты пока пуст' };
+  }
+
+  const captionHtml = buildMetaCardCaptionHtml(meta);
+  const cacheKey = getMetaCardCacheKey(meta);
+  const cachedFileId = metaCardFileIdCache.get(cacheKey);
+  if (cachedFileId) {
+    const fastRes = await sendTelegramPhotoByFileId(token, chatId, cachedFileId, captionHtml);
+    if (fastRes.ok) {
+      return { ok: true, message: 'Карточка меты отправлена в чат команды' };
+    }
+    metaCardFileIdCache.delete(cacheKey);
+  }
+
+  void telegramApiCall(token, 'sendChatAction', {
+    chat_id: chatId,
+    action: 'upload_photo',
+  });
+
+  try {
+    const pngBuffer = await renderMetaCardPng(meta);
+    const patchSlug = (meta.patch || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 20);
+    const filename = patchSlug ? `iron-mantis-meta-${patchSlug}.png` : 'iron-mantis-meta.png';
+    const photoRes = await sendTelegramPhoto(token, chatId, pngBuffer, captionHtml, filename);
+    if (photoRes.ok && photoRes.fileId) {
+      if (metaCardFileIdCache.size >= MAX_META_FILE_ID_CACHE) {
+        const oldestKey = metaCardFileIdCache.keys().next().value;
+        if (oldestKey) metaCardFileIdCache.delete(oldestKey);
+      }
+      metaCardFileIdCache.set(cacheKey, photoRes.fileId);
+    }
+    if (!photoRes.ok) {
+      console.error('Failed to send meta card:', photoRes.status, photoRes.description);
+      return {
+        ok: false,
+        message: photoRes.description
+          ? `Ошибка Telegram: ${photoRes.description}`
+          : 'Не удалось отправить карточку меты в Telegram',
+      };
+    }
+    return { ok: true, message: 'Карточка меты отправлена в чат команды' };
+  } catch (err) {
+    console.error('Meta card render error:', err);
+    return { ok: false, message: 'Не удалось сформировать PNG-карточку меты' };
   }
 }
 
@@ -2478,6 +2611,7 @@ async function handleTelegramUpdate(
 
     // Command matchers (strip optional @botname suffix appended by Telegram slash menu)
     const isInfo = /^\/info(?:@\w+)?$/i.test(text);
+    const isMeta = /^\/meta(?:@\w+)?$/i.test(text);
     const isNotification = /^\/notification(?:@\w+)?$/i.test(text);
     const isStart = /^\/start(?:@\w+)?$/i.test(text);
     const isMyProfile = /^\/(?:my(?:\s+profile|profile|_profile)?)(?:@\w+)?$/i.test(text);
@@ -2489,6 +2623,23 @@ async function handleTelegramUpdate(
         text: INFO_COMMANDS_TEXT,
         parse_mode: 'HTML',
       });
+      return;
+    }
+
+    if (isMeta && (isPrivate || isTeamGroup)) {
+      if (getUpstashConfig() && !redisHydrated) {
+        await hydrateSyncStoreFromRedis();
+      }
+      const res = await sendMetaCardToChat(token, msgChatId, syncStore.metaList);
+      if (!res.ok) {
+        await telegramApiCall(token, 'sendMessage', {
+          chat_id: msgChatId,
+          text:
+            countMetaChampions(syncStore.metaList) === 0
+              ? 'Список меты пока пуст. Администратор может добавить героев на сайте.'
+              : `Не удалось отправить карточку меты: ${res.message}`,
+        });
+      }
       return;
     }
 
@@ -3314,12 +3465,14 @@ async function runTelegramPollingLoop() {
     { command: 'info', description: 'Справочник команд' },
     { command: 'profile', description: 'Статистика и пул игрока (@тег)' },
     { command: 'myprofile', description: 'Моя статистика и пул' },
+    { command: 'meta', description: 'Актуальная мета (картинка)' },
     { command: 'notification', description: 'Личные уведомления о матчах' },
   ];
   const groupBotCommands = [
     { command: 'info', description: 'Справочник команд' },
     { command: 'profile', description: 'Статистика и пул игрока (@тег)' },
     { command: 'myprofile', description: 'Моя статистика и пул' },
+    { command: 'meta', description: 'Актуальная мета (картинка)' },
   ];
   const { chatId: teamChatId } = getTelegramCredentials();
   const clearScopes: Array<Record<string, unknown>> = [
@@ -4264,6 +4417,106 @@ async function createServer() {
     res.json({ ok: true, event: clean, notifiedCount });
   });
 
+  // Shared Meta tier list persisted in .data/telegram-sync.json & Redis
+  app.get('/api/meta', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+    }
+    res.json({ ok: true, meta: syncStore.metaList });
+  });
+
+  app.post('/api/meta', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ ok: false, message: 'Требуется вход через Google' });
+      return;
+    }
+    if (user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({ ok: false, message: 'Только администратор может изменять мету' });
+      return;
+    }
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+    const rawMeta = body?.meta && typeof body.meta === 'object' ? body.meta : body;
+    const clean = sanitizeMetaListData(rawMeta);
+    if (!clean) {
+      res.status(400).json({ ok: false, message: 'Некорректные данные меты' });
+      return;
+    }
+    clean.updatedAt = new Date().toISOString();
+    syncStore.metaList = clean;
+    persistNow();
+    res.json({ ok: true, meta: clean });
+  });
+
+  app.get('/api/meta/card', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+    }
+    const meta = syncStore.metaList;
+    if (!meta || countMetaChampions(meta) === 0) {
+      res.status(404).json({ ok: false, message: 'Список меты пока пуст' });
+      return;
+    }
+    try {
+      const pngBuffer = await renderMetaCardPng(meta);
+      res.set('Content-Type', 'image/png');
+      res.send(pngBuffer);
+    } catch {
+      res.status(500).json({ ok: false, message: 'Не удалось сформировать PNG-карточку меты' });
+    }
+  });
+
+  app.post('/api/meta/send-card', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ ok: false, message: 'Требуется вход через Google' });
+      return;
+    }
+    if (user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({
+        ok: false,
+        message: 'Только администратор может отправлять карточку меты в Telegram',
+      });
+      return;
+    }
+    if (getUpstashConfig() && !redisHydrated) {
+      await hydrateSyncStoreFromRedis();
+      if (!redisHydrated) {
+        res.status(503).json({ ok: false, message: 'Хранилище временно недоступно — повторите позже' });
+        return;
+      }
+    }
+    const creds = getTelegramCredentials();
+    if (!creds.configured) {
+      res.status(503).json({
+        ok: false,
+        message: 'Telegram не настроен на сервере (нужны TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID)',
+      });
+      return;
+    }
+    const meta = syncStore.metaList;
+    if (!meta || countMetaChampions(meta) === 0) {
+      res.status(400).json({ ok: false, message: 'Список меты пока пуст' });
+      return;
+    }
+    const sendRes = await sendMetaCardToChat(creds.token, creds.chatId, meta);
+    if (!sendRes.ok) {
+      res.status(502).json({ ok: false, message: sendRes.message });
+      return;
+    }
+    res.json({ ok: true, message: sendRes.message });
+  });
+
   // Admin-only full JSON backup & restore (excludes session token hashes)
   app.get('/api/admin/backup', async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -4294,6 +4547,7 @@ async function createServer() {
         matches: syncStore.matches,
         teamDrafts: syncStore.teamDrafts,
         scheduleEvent: syncStore.scheduleEvent,
+        metaList: syncStore.metaList,
         lobbies: syncStore.lobbies,
         playerLinks: syncStore.playerLinks,
         notifSubscribers: syncStore.notifSubscribers,
@@ -4357,6 +4611,9 @@ async function createServer() {
       syncStore.matches = { ...incoming.matches };
       syncStore.teamDrafts = { ...incoming.teamDrafts };
       syncStore.scheduleEvent = incoming.scheduleEvent;
+      if (Object.prototype.hasOwnProperty.call(rawBackup.data, 'metaList')) {
+        syncStore.metaList = incoming.metaList;
+      }
       if (Object.keys(incoming.lobbies).length > 0) {
         syncStore.lobbies = { ...incoming.lobbies };
       }
@@ -4417,6 +4674,16 @@ async function createServer() {
           syncStore.scheduleEvent = incoming.scheduleEvent;
         }
       }
+      if (incoming.metaList) {
+        const cur = syncStore.metaList;
+        const incTs = incoming.metaList.updatedAt
+          ? new Date(incoming.metaList.updatedAt).getTime() || 0
+          : 0;
+        const curTs = cur?.updatedAt ? new Date(cur.updatedAt).getTime() || 0 : 0;
+        if (!cur || incTs >= curTs) {
+          syncStore.metaList = incoming.metaList;
+        }
+      }
       for (const [k, lb] of Object.entries(incoming.lobbies)) {
         const cur = syncStore.lobbies[k];
         if (!cur || new Date(lb.updatedAt).getTime() >= new Date(cur.updatedAt).getTime()) {
@@ -4450,6 +4717,7 @@ async function createServer() {
         matches: Object.keys(syncStore.matches).length,
         drafts: Object.keys(syncStore.teamDrafts).length,
         schedule: Boolean(syncStore.scheduleEvent),
+        meta: countMetaChampions(syncStore.metaList),
         lobbies: Object.keys(syncStore.lobbies).length,
         links: Object.keys(syncStore.playerLinks).length,
       },
@@ -4464,6 +4732,7 @@ async function createServer() {
           (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
         ),
         scheduleEvent: syncStore.scheduleEvent,
+        metaList: syncStore.metaList,
         lobbies: syncStore.lobbies,
       },
     });

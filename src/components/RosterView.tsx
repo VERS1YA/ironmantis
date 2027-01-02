@@ -381,7 +381,7 @@ export function RosterView({
               onSelectPlayer(null);
             }}
             aria-label="Назад к составу"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono uppercase tracking-[0.06em] text-[#D4D8DD] border border-[#262A30] bg-[#15181C] hover:bg-[#1A1D21] hover:border-[#3A404A] rounded-[2px] transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-semibold uppercase tracking-[0.06em] text-[#D4D8DD] border border-[#262A30] bg-[#15181C] hover:bg-[#1A1D21] hover:border-[#3A404A] rounded-[2px] transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Состав</span>
@@ -395,7 +395,7 @@ export function RosterView({
           </button>
         </div>
 
-        {/* Profile Header — role-tinted banner inside tactical frame (corner ticks remain crisp outside) */}
+        {/* Profile Header */}
         <section className="tac-frame bg-[#15181C] border border-[#262A30] rounded-[2px]">
           <div className="relative overflow-hidden rounded-[2px]">
             {/* Role-tinted ambient backdrop (0 network cost, zero blur filters) */}
@@ -783,7 +783,7 @@ export function RosterView({
             );
           })()}
 
-          {/* Profile underline tabs + right action (+ Герой / Войти) */}
+          {/* Profile tabs + right action (+ Герой / Войти) */}
           <div className="flex items-center justify-between gap-3 px-4 sm:px-5 border-t border-[#262A30] bg-[#131619]">
             <div className="flex items-center gap-6">
               <button
@@ -817,7 +817,7 @@ export function RosterView({
                   onClick={() => openPicker('confident')}
                   aria-label="Добавить героя"
                   title="Добавить героя"
-                  className="h-7 px-2.5 inline-flex items-center gap-1 rounded-[2px] border border-[#2E333B] bg-[#15181C] hover:border-[#C6F02B] hover:text-[#C6F02B] text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#ECEFF2] transition-colors shrink-0"
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-[2px] border border-[#2E333B] bg-[#15181C] hover:border-[#C6F02B] hover:text-[#C6F02B] text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#ECEFF2] transition-colors shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Герой</span>
@@ -949,7 +949,7 @@ export function RosterView({
                     <StatIcon kind={card.kind} className="w-14 h-14 sm:w-16 sm:h-16" strokeWidth={1.25} />
                   </div>
                   <div
-                    className={`relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-[2px] border inline-flex items-center justify-center shrink-0 ${card.iconBox}`}
+                    className={`relative z-10 w-10 h-10 sm:w-11 sm:h-11 inline-flex items-center justify-center shrink-0 rounded-[2px] border ${card.iconBox}`}
                     style={{ boxShadow: `0 0 18px ${card.hex}16` }}
                   >
                     <span
@@ -1001,7 +1001,7 @@ export function RosterView({
                   <Trophy className="w-14 h-14 sm:w-16 sm:h-16" strokeWidth={1.25} />
                 </div>
                 <div
-                  className="relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-[2px] border border-[#C6F02B]/45 bg-[#C6F02B]/12 text-[#C6F02B] inline-flex items-center justify-center shrink-0"
+                  className="relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-[2px] border border-[#C6F02B]/45 bg-[#C6F02B]/12 text-[#C6F02B] inline-flex items-center justify-center shrink-0 overflow-hidden"
                   style={{ boxShadow: '0 0 18px #C6F02B18' }}
                 >
                   {activeBestChampion ? (
@@ -1069,7 +1069,7 @@ export function RosterView({
                           <button
                             type="button"
                             onClick={resetFeaturedChamps}
-                            className="h-7 px-2 text-[10px] font-mono uppercase tracking-[0.06em] text-[#8E95A0] hover:text-[#ECEFF2] border border-[#262A30] hover:border-[#3A404A] bg-[#111315] rounded-[2px] transition-colors"
+                            className="h-7 px-2.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#8E95A0] hover:text-[#ECEFF2] border border-[#262A30] hover:border-[#3A404A] bg-[#111315] rounded-[2px] transition-colors"
                           >
                             Сброс
                           </button>
@@ -1077,7 +1077,7 @@ export function RosterView({
                         <button
                           type="button"
                           onClick={openFeaturedPicker}
-                          className="h-7 px-2.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#ECEFF2] hover:text-[#C6F02B] border border-[#2E333B] hover:border-[#C6F02B] bg-[#111315] rounded-[2px] transition-colors"
+                          className="h-7 px-3 inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-[0.06em] text-[#ECEFF2] hover:text-[#C6F02B] border border-[#2E333B] hover:border-[#C6F02B] bg-[#111315] rounded-[2px] transition-colors"
                         >
                           <Star className="w-3 h-3" />
                           <span>Выбрать</span>
@@ -1965,7 +1965,7 @@ export function RosterView({
         </div>
 
         <div className="border border-[#262A30] bg-[#15181C] rounded-[2px] divide-y divide-[#1E2227]">
-          <div className="hidden sm:grid sm:grid-cols-[1fr_7rem_10.75rem_1.5rem] items-center gap-3 px-4 py-1.5 bg-[#131619] text-[10px] font-mono uppercase tracking-[0.1em] text-[#5F6670]">
+          <div className="hidden sm:grid sm:grid-cols-[1fr_7rem_10.75rem_1.5rem] items-center gap-3 px-4 py-2 text-[10px] font-mono uppercase tracking-[0.1em] bg-[#131619] text-[#5F6670]">
             <span>Игрок / Роль</span>
             <span className="text-right">KDA / Игры</span>
             <span className="text-right">Топ-5</span>
@@ -2175,7 +2175,7 @@ function RosterRow({
               {player.nickname}
             </h3>
             {isMine && (
-              <span className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] px-1 py-[1px] bg-[#C6F02B] text-[#111315] rounded-[2px] shrink-0">
+              <span className="text-[9px] font-mono font-bold uppercase tracking-[0.06em] px-1.5 py-[2px] bg-[#C6F02B] text-[#111315] rounded-[2px] shrink-0">
                 ВЫ
               </span>
             )}

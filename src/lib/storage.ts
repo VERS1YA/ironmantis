@@ -15,8 +15,11 @@ import { db, handleFirestoreError, isFirestoreOfflineError, OperationType } from
 import { DEFAULT_DRAFTS, DEFAULT_EVENT, DEFAULT_MATCH, DEFAULT_PLAYERS } from '../data/defaults';
 import {
   MAX_FEATURED_CHAMPIONS,
+  MAX_META_CATEGORY_SIZE,
   MAX_POOL_CATEGORY_SIZE,
+  createEmptyMetaMap,
   normalizeFeaturedChampions,
+  normalizeMetaMap,
   normalizePoolMap,
   type DraftPreset,
   type EventCategory,
@@ -28,6 +31,7 @@ import {
   type LobbyStatus,
   type MatchInfo,
   type MatchLobby,
+  type MetaListData,
   type PlayerProfile,
   type TacticSetup,
 } from '../types';
@@ -39,6 +43,7 @@ const LS_KEYS = {
   drafts: 'im_drafts_v1',
   tactics: 'im_tactics_v1',
   lobbies: 'im_lobbies_v1',
+  meta: 'im_meta_v1',
 };
 
 function readLS<T>(key: string, fallback: T): T {
@@ -149,6 +154,18 @@ export const localStore = {
   setTactics: (tactics: TacticSetup[]) => writeLS(LS_KEYS.tactics, tactics),
   getLobbies: (): MatchLobby[] => readLS(LS_KEYS.lobbies, []),
   setLobbies: (lobbies: MatchLobby[]) => writeLS(LS_KEYS.lobbies, lobbies),
+  getMeta: (): MetaListData => {
+    const saved = readLS<Partial<MetaListData> | null>(LS_KEYS.meta, null);
+    if (!saved || typeof saved !== 'object') {
+      return { patch: '', categories: createEmptyMetaMap() };
+    }
+    return {
+      patch: typeof saved.patch === 'string' ? saved.patch.slice(0, 24) : '',
+      categories: normalizeMetaMap(saved.categories, MAX_META_CATEGORY_SIZE),
+      ...(typeof saved.updatedAt === 'string' ? { updatedAt: saved.updatedAt } : {}),
+    };
+  },
+  setMeta: (meta: MetaListData) => writeLS(LS_KEYS.meta, meta),
 };
 
 const VALID_EVENT_CATEGORIES: EventCategory[] = [
@@ -634,6 +651,62 @@ export async function saveLobbyRsvpToCloud(
       displayName: rsvp.displayName.trim().slice(0, 40) || 'Игрок',
       role: VALID_LOBBY_ROLES.includes(rsvp.role) ? rsvp.role : 'flex',
       response: VALID_LOBBY_RESPONSES.includes(rsvp.response) ? rsvp.response : 'maybe',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// Public shared meta tier list (single doc /meta/current, writable strictly by verified admin)
+export async function fetchSharedMeta(): Promise<MetaListData | null> {
+  const path = 'meta/current';
+  try {
+    const snap = await getDoc(doc(db, 'meta', 'current'));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      patch: typeof d.patch === 'string' ? d.patch.slice(0, 24) : '',
+      categories: normalizeMetaMap(
+        {
+          firstPick: d.firstPick,
+          strong: d.strong,
+          special: d.special,
+          default: d.default,
+          otp: d.otp,
+          weak: d.weak,
+        },
+        MAX_META_CATEGORY_SIZE
+      ),
+      updatedAt: toOptionalIsoString(d.updatedAt),
+    };
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    if (code === 'permission-denied' || code === 'not-found' || isFirestoreOfflineError(error)) {
+      return null;
+    }
+    console.warn(`Could not load shared meta (${path}):`, error);
+    return null;
+  }
+}
+
+export async function saveSharedMetaToCloud(uid: string, meta: MetaListData): Promise<void> {
+  const path = 'meta/current';
+  try {
+    const patch = (meta.patch || '').trim().slice(0, 24);
+    await setDoc(doc(db, 'meta', 'current'), {
+      ownerId: uid,
+      ...(patch ? { patch } : {}),
+      firstPick: sanitizeArray(meta.categories.first_pick, MAX_META_CATEGORY_SIZE),
+      strong: sanitizeArray(meta.categories.strong, MAX_META_CATEGORY_SIZE),
+      special: sanitizeArray(meta.categories.special, MAX_META_CATEGORY_SIZE),
+      default: sanitizeArray(meta.categories.default, MAX_META_CATEGORY_SIZE),
+      otp: sanitizeArray(meta.categories.otp, MAX_META_CATEGORY_SIZE),
+      weak: sanitizeArray(meta.categories.weak, MAX_META_CATEGORY_SIZE),
+      isPublic: true,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

@@ -1,7 +1,9 @@
 import { auth } from './firebase';
 import {
+  MAX_META_CATEGORY_SIZE,
   MAX_POOL_CATEGORY_SIZE,
   normalizeFeaturedChampions,
+  normalizeMetaMap,
   normalizePoolMap,
   type DraftPreset,
   type EventInfo,
@@ -9,6 +11,7 @@ import {
   type LobbyRsvpResponse,
   type MatchLobby,
   type MatchResultRecord,
+  type MetaListData,
   type TacticSetup,
   type TelegramPlayerLink,
   type TelegramReactionsMap,
@@ -541,6 +544,104 @@ export async function saveServerSchedule(
   }
 }
 
+export async function fetchServerMeta(): Promise<MetaListData | null> {
+  try {
+    const resp = await fetch('/api/meta', { cache: 'no-store' });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { ok?: boolean; meta?: unknown };
+    if (!data.ok || !data.meta || typeof data.meta !== 'object') return null;
+    const obj = data.meta as Record<string, unknown>;
+    const srcCategories =
+      obj.categories && typeof obj.categories === 'object' ? obj.categories : obj;
+    return {
+      patch: typeof obj.patch === 'string' ? obj.patch.slice(0, 24) : '',
+      categories: normalizeMetaMap(srcCategories, MAX_META_CATEGORY_SIZE),
+      updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveServerMeta(
+  meta: MetaListData
+): Promise<{ ok: boolean; meta?: MetaListData; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, message: 'Требуется вход администратора' };
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/meta', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ meta }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      meta?: MetaListData;
+      message?: string;
+    };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message || 'Не удалось сохранить мету на сервере' };
+    }
+    return { ok: true, meta: data.meta };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function downloadMetaCardPng(
+  patch?: string
+): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const resp = await fetch('/api/meta/card', { cache: 'no-store' });
+    if (!resp.ok) {
+      const data = (await resp.json().catch(() => ({}))) as { message?: string };
+      return { ok: false, message: data.message || 'Не удалось сформировать PNG-карточку меты' };
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const slug = (patch || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 20);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = slug ? `iron-mantis-meta-${slug}.png` : 'iron-mantis-meta.png';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
+export async function sendMetaCardApi(): Promise<{ ok: boolean; message?: string }> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { ok: false, message: 'Войдите через Google как администратор' };
+  }
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch('/api/meta/send-card', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message || 'Не удалось отправить карточку меты в Telegram' };
+    }
+    return { ok: true, message: data.message || 'Карточка меты отправлена в чат команды' };
+  } catch {
+    return { ok: false, message: 'Сервер недоступен' };
+  }
+}
+
 export async function saveServerPlayerTiers(
   playerId: string,
   pool: TierListMap,
@@ -784,6 +885,7 @@ export interface AdminBackupData {
   matches: Record<string, MatchResultRecord>;
   teamDrafts: Record<string, DraftPreset>;
   scheduleEvent: EventInfo | null;
+  metaList?: MetaListData | null;
   lobbies?: Record<string, unknown>;
   tactics?: TacticSetup[];
   playerLinks?: Record<string, TelegramPlayerLink>;
@@ -804,6 +906,7 @@ export interface AdminBackupCounts {
   matches: number;
   drafts: number;
   schedule: boolean;
+  meta?: number;
   lobbies?: number;
   tactics?: number;
   links: number;
@@ -847,6 +950,7 @@ export async function restoreAdminBackup(
     matches: MatchResultRecord[];
     teamDrafts: DraftPreset[];
     scheduleEvent: EventInfo | null;
+    metaList?: MetaListData | null;
     lobbies?: Record<string, unknown>;
   };
   message?: string;
@@ -873,6 +977,7 @@ export async function restoreAdminBackup(
         matches: MatchResultRecord[];
         teamDrafts: DraftPreset[];
         scheduleEvent: EventInfo | null;
+        metaList?: MetaListData | null;
         lobbies?: Record<string, unknown>;
       };
       message?: string;

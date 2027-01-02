@@ -123,6 +123,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "role", "response", "updatedAt"]
+    },
+    "MetaTierList": {
+      "title": "MetaTierList",
+      "description": "Актуальный список героев текущей меты Iron Mantis (без деления на линии; редактирует только админ).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "patch": { "type": "string", "maxLength": 24 },
+        "firstPick": { "type": "array", "description": "Герои категории First Pick (до 60)" },
+        "strong": { "type": "array", "description": "Герои категории Strong (до 60)" },
+        "special": { "type": "array", "description": "Герои категории Special (до 60)" },
+        "default": { "type": "array", "description": "Герои категории Default (до 60)" },
+        "otp": { "type": "array", "description": "Герои категории OTP (до 60)" },
+        "weak": { "type": "array", "description": "Герои категории Weak (до 60)" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "firstPick", "strong", "special", "default", "otp", "weak", "isPublic", "updatedAt"]
     }
   },
   "firestore": {
@@ -157,6 +175,10 @@
     "/lobbies/{lobbyId}/rsvps/{userId}": {
       "schema": { "$ref": "#/entities/LobbyRsvp" },
       "description": "Ответы участников (Буду / Под вопросом / Не смогу) в конкретном лобби."
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/MetaTierList" },
+      "description": "Актуальная мета команды Iron Mantis (чтение для всех, запись только для админа)."
     }
   }
 }

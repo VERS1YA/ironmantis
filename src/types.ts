@@ -2,7 +2,7 @@ export type RoleKey = 'top' | 'jungle' | 'mid' | 'adc' | 'sup' | 'sub';
 export type LaneRole = 'top' | 'jungle' | 'mid' | 'adc' | 'sup';
 export type TierKey = 'confident' | 'stable' | 'situational';
 export type TeamSide = 'blue' | 'red';
-export type NavTab = 'home' | 'roster' | 'matches' | 'lobbies' | 'draft' | 'sandbox';
+export type NavTab = 'home' | 'roster' | 'matches' | 'meta' | 'lobbies' | 'draft' | 'sandbox';
 
 export interface Champion {
   id: string;
@@ -96,6 +96,119 @@ export function getPlayerPreviewChampions(
   maxCount: number = MAX_FEATURED_CHAMPIONS
 ): string[] {
   return normalizeFeaturedChampions(player.featured).slice(0, maxCount);
+}
+
+export type MetaCategoryKey =
+  | 'first_pick'
+  | 'strong'
+  | 'special'
+  | 'default'
+  | 'otp'
+  | 'weak';
+
+export type MetaTierMap = Record<MetaCategoryKey, string[]>;
+
+export interface MetaListData {
+  patch?: string;
+  categories: MetaTierMap;
+  updatedAt?: string;
+}
+
+export const MAX_META_CATEGORY_SIZE = 60;
+
+export const META_CATEGORY_ORDER: MetaCategoryKey[] = [
+  'first_pick',
+  'strong',
+  'special',
+  'default',
+  'otp',
+  'weak',
+];
+
+export const META_CATEGORY_META: Record<
+  MetaCategoryKey,
+  { label: string; short: string; color: string; bg: string; border: string }
+> = {
+  first_pick: {
+    label: 'First Pick',
+    short: 'FP',
+    color: '#C6F02B',
+    bg: 'rgba(198, 240, 43, 0.14)',
+    border: 'rgba(198, 240, 43, 0.42)',
+  },
+  strong: {
+    label: 'Strong',
+    short: 'ST',
+    color: '#4ADE80',
+    bg: 'rgba(74, 222, 128, 0.13)',
+    border: 'rgba(74, 222, 128, 0.36)',
+  },
+  special: {
+    label: 'Special',
+    short: 'SP',
+    color: '#C084FC',
+    bg: 'rgba(192, 132, 252, 0.13)',
+    border: 'rgba(192, 132, 252, 0.36)',
+  },
+  default: {
+    label: 'Default',
+    short: 'DF',
+    color: '#60A5FA',
+    bg: 'rgba(96, 165, 250, 0.13)',
+    border: 'rgba(96, 165, 250, 0.36)',
+  },
+  otp: {
+    label: 'OTP',
+    short: 'OT',
+    color: '#FBBF24',
+    bg: 'rgba(251, 191, 36, 0.13)',
+    border: 'rgba(251, 191, 36, 0.36)',
+  },
+  weak: {
+    label: 'Weak',
+    short: 'WK',
+    color: '#F87171',
+    bg: 'rgba(248, 113, 113, 0.13)',
+    border: 'rgba(248, 113, 113, 0.36)',
+  },
+};
+
+export function createEmptyMetaMap(): MetaTierMap {
+  return {
+    first_pick: [],
+    strong: [],
+    special: [],
+    default: [],
+    otp: [],
+    weak: [],
+  };
+}
+
+export function normalizeMetaMap(
+  raw: unknown,
+  maxLen: number = MAX_META_CATEGORY_SIZE
+): MetaTierMap {
+  if (!raw || typeof raw !== 'object') return createEmptyMetaMap();
+  const obj = raw as Record<string, unknown>;
+  const seen = new Set<string>();
+  const dedupe = (list: string[]): string[] => {
+    const out: string[] = [];
+    for (const id of list) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= maxLen) break;
+    }
+    return out;
+  };
+  return {
+    first_pick: dedupe(cleanPoolIds(obj.first_pick ?? obj.firstPick, maxLen)),
+    strong: dedupe(cleanPoolIds(obj.strong, maxLen)),
+    special: dedupe(cleanPoolIds(obj.special, maxLen)),
+    default: dedupe(cleanPoolIds(obj.default, maxLen)),
+    otp: dedupe(cleanPoolIds(obj.otp, maxLen)),
+    weak: dedupe(cleanPoolIds(obj.weak, maxLen)),
+  };
 }
 
 export interface PlayerProfile {

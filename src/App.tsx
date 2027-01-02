@@ -4,6 +4,7 @@ import {
   CalendarClock,
   ChevronRight,
   Crosshair,
+  Flame,
   Home,
   LogIn,
   Map,
@@ -21,6 +22,7 @@ import { TelegramAuthModal } from './components/TelegramAuthModal';
 import { HomeView } from './components/HomeView';
 import { RosterView } from './components/RosterView';
 import { MatchesView } from './components/MatchesView';
+import { MetaView } from './components/MetaView';
 import { LobbyView } from './components/LobbyView';
 import { DraftView, type ActiveDraftState } from './components/DraftView';
 import { SandboxView } from './components/SandboxView';
@@ -40,6 +42,7 @@ import {
   deleteTacticFromCloud,
   fetchSharedEvent,
   fetchSharedLobbies,
+  fetchSharedMeta,
   fetchSharedPlayers,
   fetchUserWorkspace,
   localStore,
@@ -47,6 +50,7 @@ import {
   saveLobbyRsvpToCloud,
   saveSharedEventToCloud,
   saveSharedLobbyToCloud,
+  saveSharedMetaToCloud,
   saveSharedPlayerToCloud,
   saveTacticToCloud,
 } from './lib/storage';
@@ -56,6 +60,7 @@ import {
   deleteServerRosterPlayer,
   deleteTeamDraft,
   fetchMatchResults,
+  fetchServerMeta,
   fetchServerPlayerTiers,
   fetchServerRoster,
   fetchServerSchedule,
@@ -65,6 +70,7 @@ import {
   linkTelegramUserToPlayer,
   revokeTelegramSession,
   saveMatchResultApi,
+  saveServerMeta,
   saveServerPlayerTiers,
   saveServerSchedule,
   saveTeamDraft,
@@ -76,6 +82,7 @@ import {
 } from './lib/telegram';
 import {
   MAX_POOL_CATEGORY_SIZE,
+  createEmptyMetaMap,
   createEmptyPool,
   normalizeFeaturedChampions,
   normalizePoolMap,
@@ -86,6 +93,7 @@ import {
   type LobbyRsvp,
   type MatchLobby,
   type MatchResultRecord,
+  type MetaListData,
   type NavTab,
   type PlayerProfile,
   type TacticSetup,
@@ -98,6 +106,7 @@ const NAV_ITEMS: { id: NavTab; label: string; Icon: typeof Home }[] = [
   { id: 'home', label: 'Главная', Icon: Home },
   { id: 'roster', label: 'Состав', Icon: Users },
   { id: 'matches', label: 'Матчи', Icon: Trophy },
+  { id: 'meta', label: 'Мета', Icon: Flame },
   { id: 'lobbies', label: 'Игры', Icon: CalendarClock },
   { id: 'draft', label: 'Драфт', Icon: Crosshair },
   { id: 'sandbox', label: 'Карта', Icon: Map },
@@ -141,6 +150,8 @@ function AppShell() {
     }
   });
   const [matches, setMatches] = useState<MatchResultRecord[]>([]);
+  const [metaList, setMetaList] = useState<MetaListData>(() => localStore.getMeta());
+  const [metaSaveError, setMetaSaveError] = useState<string | null>(null);
   const [lobbies, setLobbies] = useState<MatchLobby[]>(() => localStore.getLobbies());
   const [drafts, setDrafts] = useState<DraftPreset[]>([]);
   const [tactics, setTactics] = useState<TacticSetup[]>(() => localStore.getTactics());
@@ -442,6 +453,23 @@ function AppShell() {
     fetchMatchResults().then((list) => {
       if (list) setMatches(list);
     });
+    Promise.all([fetchSharedMeta(), fetchServerMeta()]).then(
+      ([sharedMeta, serverMeta]) => {
+        const sharedTime = sharedMeta?.updatedAt ? new Date(sharedMeta.updatedAt).getTime() || 0 : 0;
+        const serverTime = serverMeta?.updatedAt ? new Date(serverMeta.updatedAt).getTime() || 0 : 0;
+        const best = serverMeta && serverTime >= sharedTime ? serverMeta : sharedMeta;
+        if (!best) return;
+        setMetaList((prev) => {
+          const remoteTime = best.updatedAt ? new Date(best.updatedAt).getTime() || 0 : 0;
+          const localTime = prev.updatedAt ? new Date(prev.updatedAt).getTime() || 0 : 0;
+          if (remoteTime >= localTime) {
+            localStore.setMeta(best);
+            return best;
+          }
+          return prev;
+        });
+      }
+    );
     try {
       const params = new URLSearchParams(window.location.search);
       const urlLoginToken = (params.get('tg_login') || '').trim().toLowerCase();
@@ -578,6 +606,25 @@ function AppShell() {
           localStore.setEvent(bestEvent);
         }
 
+        const [sharedMeta, serverMeta] = await Promise.all([
+          fetchSharedMeta(),
+          fetchServerMeta(),
+        ]);
+        const sharedMetaTime = sharedMeta?.updatedAt ? new Date(sharedMeta.updatedAt).getTime() || 0 : 0;
+        const serverMetaTime = serverMeta?.updatedAt ? new Date(serverMeta.updatedAt).getTime() || 0 : 0;
+        const bestMeta = serverMeta && serverMetaTime >= sharedMetaTime ? serverMeta : sharedMeta;
+        if (bestMeta) {
+          setMetaList((prev) => {
+            const remoteTime = bestMeta.updatedAt ? new Date(bestMeta.updatedAt).getTime() || 0 : 0;
+            const localTime = prev.updatedAt ? new Date(prev.updatedAt).getTime() || 0 : 0;
+            if (remoteTime >= localTime) {
+              localStore.setMeta(bestMeta);
+              return bestMeta;
+            }
+            return prev;
+          });
+        }
+
         if (isAdminUser(nextUser)) {
           const sharedLobbies = await fetchSharedLobbies();
           if (sharedLobbies.length > 0) {
@@ -640,6 +687,28 @@ function AppShell() {
         saveSharedEventToCloud(user.uid, stamped).catch((e) => console.error(e));
       }
       void saveServerSchedule(stamped);
+    },
+    [user]
+  );
+
+  const handleUpdateMeta = useCallback(
+    (next: MetaListData) => {
+      if (!isAdminUser(user) || !user) return;
+      setMetaSaveError(null);
+      const stamped: MetaListData = { ...next, updatedAt: new Date().toISOString() };
+      setMetaList(stamped);
+      localStore.setMeta(stamped);
+      saveSharedMetaToCloud(user.uid, stamped).catch((e) => {
+        console.error(e);
+        setMetaSaveError('Не удалось сохранить мету в Firestore — проверьте соединение');
+      });
+      void saveServerMeta(stamped).then((res) => {
+        if (!res.ok) {
+          setMetaSaveError(
+            `Не удалось сохранить мету в JSON на сервере: ${res.message || 'ошибка сервера'}`
+          );
+        }
+      });
     },
     [user]
   );
@@ -727,6 +796,14 @@ function AppShell() {
         localStore.setEvent(data.scheduleEvent);
       }
 
+      if (data.metaList !== undefined) {
+        const nextMeta: MetaListData = data.metaList
+          ? data.metaList
+          : { patch: '', categories: createEmptyMetaMap(), updatedAt: nowIso };
+        setMetaList(nextMeta);
+        localStore.setMeta(nextMeta);
+      }
+
       let restoredTacticsToWrite: TacticSetup[] = [];
       if (Array.isArray(data.tactics)) {
         if (mode === 'replace') {
@@ -765,6 +842,12 @@ function AppShell() {
         }
         if (data.scheduleEvent) {
           tasks.push(saveSharedEventToCloud(user.uid, data.scheduleEvent));
+        }
+        if (data.metaList !== undefined) {
+          const nextMeta: MetaListData = data.metaList
+            ? data.metaList
+            : { patch: '', categories: createEmptyMetaMap(), updatedAt: nowIso };
+          tasks.push(saveSharedMetaToCloud(user.uid, nextMeta));
         }
         if (Array.isArray(data.tactics)) {
           for (const t of restoredTacticsToWrite) {
@@ -1393,6 +1476,7 @@ function AppShell() {
         drafts={drafts}
         tactics={tactics}
         event={event}
+        metaList={metaList}
         onRestored={handleBackupRestored}
       />
 
@@ -1472,6 +1556,16 @@ function AppShell() {
               onSaveMatch={handleSaveMatch}
               onDeleteMatch={handleDeleteMatch}
               onOpenPlayer={handleOpenPlayer}
+            />
+          )}
+
+          {activeTab === 'meta' && (
+            <MetaView
+              meta={metaList}
+              isAdmin={isAdmin}
+              onUpdateMeta={handleUpdateMeta}
+              saveError={metaSaveError}
+              onClearSaveError={() => setMetaSaveError(null)}
             />
           )}
 
